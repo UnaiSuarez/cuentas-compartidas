@@ -5,7 +5,7 @@ import {
 } from 'date-fns'
 import { es } from 'date-fns/locale'
 import { ChevronLeft, ChevronRight, Check, X as XIcon } from 'lucide-react'
-import { buildCalendarDays } from '../../utils/calculateCleaningRotation'
+import { buildCalendarDays, dayScheduleState } from '../../utils/calculateCleaningRotation'
 
 const WEEKDAY_LABELS = ['L', 'M', 'X', 'J', 'V', 'S', 'D']
 
@@ -52,9 +52,10 @@ export default function CleaningCalendar({ settings, members, tasksByKey, select
 
       <div className="grid grid-cols-7 gap-1">
         {days.map(day => {
-          const inMonth    = isSameMonth(day.dateObj, monthDate)
-          const isSelected = selectedDate === day.date
-          const todayCell  = isToday(day.dateObj)
+          const inMonth      = isSameMonth(day.dateObj, monthDate)
+          const isSelected   = selectedDate === day.date
+          const todayCell    = isToday(day.dateObj)
+          const scheduleState = dayScheduleState(day.dateObj, settings)
           return (
             <button
               key={day.date}
@@ -63,6 +64,8 @@ export default function CleaningCalendar({ settings, members, tasksByKey, select
                          ${!inMonth ? 'opacity-30' : ''}
                          ${isSelected ? 'bg-blue-600/20 border border-blue-500/40'
                            : todayCell ? 'bg-slate-800/70 border border-slate-700/60'
+                           : scheduleState === 'due' ? 'bg-blue-500/10 border border-blue-500/20'
+                           : scheduleState === 'grace' ? 'bg-amber-500/10 border border-amber-500/20'
                            : 'bg-slate-800/30 border border-transparent hover:bg-slate-800/60'}`}
             >
               <span className={`text-xs font-semibold ${todayCell ? 'text-blue-400' : 'text-white'}`}>
@@ -92,6 +95,15 @@ export default function CleaningCalendar({ settings, members, tasksByKey, select
           )
         })}
       </div>
+
+      {settings.activeDays?.length > 0 && (
+        <div className="flex items-center gap-3 mt-3 pt-3 border-t border-slate-800/60 text-[10px] text-slate-500">
+          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-blue-500/30 border border-blue-500/40"/> Día programado</span>
+          {Number(settings.graceDays) > 0 && (
+            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-amber-500/30 border border-amber-500/40"/> Margen de gracia</span>
+          )}
+        </div>
+      )}
     </div>
   )
 }

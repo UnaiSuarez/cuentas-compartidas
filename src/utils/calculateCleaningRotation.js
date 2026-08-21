@@ -75,6 +75,27 @@ export function isActiveDay(dateObj, activeDays) {
 }
 
 /**
+ * Estado visual de un día según el horario configurado (para pintar el
+ * calendario), independiente de si hay una tarea concreta pendiente:
+ *   'due'   → es un día programado (toca limpiar)
+ *   'grace' → no toca hoy, pero cae dentro del margen de gracia de un día
+ *             programado reciente (`cleaningSettings.graceDays`)
+ *   null    → no configurado, anterior a startDate, o fuera de ambos casos
+ */
+export function dayScheduleState(dateObj, settings) {
+  const { activeDays, startDate, graceDays } = settings
+  if (!activeDays?.length || !startDate) return null
+  if (dateObj < new Date(`${startDate}T00:00:00`)) return null
+  if (isActiveDay(dateObj, activeDays)) return 'due'
+
+  const grace = Math.max(0, Number(graceDays) || 0)
+  for (let back = 1; back <= grace; back++) {
+    if (isActiveDay(addDays(dateObj, -back), activeDays)) return 'grace'
+  }
+  return null
+}
+
+/**
  * Nº de ocurrencia (0-based) de `dateKey` entre los días activos desde `startDate`.
  * null si el grupo no está configurado, la fecha es anterior al inicio, o ese
  * día de la semana no está activo.
