@@ -13,7 +13,7 @@ import {
   collection, addDoc, serverTimestamp,
   runTransaction, writeBatch,
 } from 'firebase/firestore'
-import { addDays, getISODay } from 'date-fns'
+import { addDays, getISODay, differenceInCalendarDays } from 'date-fns'
 import { db } from '../config/firebase'
 import { useApp } from '../context/AppContext'
 import { useChat } from './useChat'
@@ -102,9 +102,15 @@ export function useCleaning() {
     }
   }
 
-  /** Registra una limpieza pasada aunque ese día no estuviese en el calendario configurado. */
+  /**
+   * Registra una limpieza en un día que no está en el calendario configurado
+   * (ni día activo, ni dentro del rango desde startDate). Sirve para dos
+   * casos: un día pasado ("hecha"/"no hecha", con su penalización si toca) o
+   * un día futuro extra ("pendiente", alguien se apunta a limpiar aunque ese
+   * día no tocara — para ir poco a poco o cubrir un hueco puntual).
+   */
   async function addHistoricalCleaning(date, slotId, assignedTo, status) {
-    if (!groupId || !userProfile || !assignedTo || !['done', 'missed'].includes(status)) return
+    if (!groupId || !userProfile || !assignedTo || !['done', 'missed', 'pending'].includes(status)) return
     const configuredZone = cleaningSettings.zones?.find(zone => zone.id === slotId)
     const slot = slotsForDate(date, { ...cleaningSettings, startDate: cleaningSettings.startDate || date })
       .find(candidate => candidate.slotId === slotId)
@@ -119,20 +125,25 @@ export function useCleaning() {
     try {
       await setDoc(taskRef(taskKey), {
         date, slotId: slot.slotId, zoneId: slot.zoneId, zoneLabel: slot.zoneLabel,
-        assignedTo, status, source: 'historical', createdAt: serverTimestamp(),
-        ...(status === 'done' ? { doneBy: userProfile.id, doneAt: serverTimestamp() } : { missedAt: serverTimestamp() }),
+        assignedTo, status, source: status === 'pending' ? 'extra' : 'historical', createdAt: serverTimestamp(),
+        ...(status === 'done'   ? { doneBy: userProfile.id, doneAt: serverTimestamp() } : {}),
+        ...(status === 'missed' ? { missedAt: serverTimestamp() } : {}),
       }, { merge: true })
       if (status === 'missed') {
         await applyMissedPenalty({ ...slot, taskKey, date, assignedTo }, assignedTo, 'historical_missed')
       } else {
         await recordActivity({
           taskKey, date, zoneId: slot.zoneId, zoneLabel: slot.zoneLabel,
-          type: 'historical_done', assignedTo,
+          type: status === 'pending' ? 'extra_added' : 'historical_done', assignedTo,
           actorId: userProfile.id, actorName: userProfile.name,
         })
+        if (status === 'pending' && assignedTo !== userProfile.id) {
+          const target = groupMembers.find(m => m.id === assignedTo)
+          if (target) await notifyCleaningAssigned(target, slot.zoneLabel, date)
+        }
       }
     } catch (e) {
-      setError('Error al añadir la limpieza pasada: ' + e.message)
+      setError('Error al añadir el día de limpieza: ' + e.message)
       throw e
     } finally {
       setSubmitting(false)
@@ -528,14 +539,18 @@ export function useCleaning() {
     if (!groupId || !groupMembers.length || !userProfile) return
 
     const today = todayStr()
+    const graceDays = Math.max(0, Number(cleaningSettings.graceDays) || 0)
     const days = buildCalendarDays(
       cleaningSettings, groupMembers, tasksByKey,
       new Date(), CHECK_WINDOW_PAST, CHECK_WINDOW_NEXT
     )
 
     for (const day of days) {
+      // Margen de gracia: días de retraso tolerados antes de contar como fallo
+      // (ej. tarea del martes con margen 2 → se puede confirmar hasta el jueves)
+      const daysLate = differenceInCalendarDays(new Date(`${today}T00:00:00`), new Date(`${day.date}T00:00:00`))
       for (const slot of day.slots) {
-        if (day.date < today && slot.status === 'pending' && slot.assignedTo) {
+        if (daysLate > graceDays && slot.status === 'pending' && slot.assignedTo) {
           await handleMissed(slot)
         } else if (
           slot.status === 'justification_pending' && slot.task?.justification?.deadline &&

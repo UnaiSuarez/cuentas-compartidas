@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ClipboardList, ChevronDown, ChevronUp, Check, Flag, FileText, ThumbsUp, UserPlus, UserMinus, Undo2, X } from 'lucide-react'
+import { ClipboardList, ChevronDown, ChevronUp, Check, Flag, FileText, ThumbsUp, UserPlus, UserMinus, Undo2, X, CalendarPlus } from 'lucide-react'
 import { format } from 'date-fns'
 import { es } from 'date-fns/locale'
 
@@ -13,6 +13,7 @@ const EVENT = {
   done: { label: 'marcó la tarea como hecha', Icon: Check, color: 'text-emerald-400' },
   historical_done: { label: 'registró una limpieza pasada', Icon: Check, color: 'text-emerald-400' },
   historical_missed: { label: 'registró una limpieza pasada como no hecha', Icon: X, color: 'text-red-400' },
+  extra_added: { label: 'añadió un día extra de limpieza', Icon: CalendarPlus, color: 'text-blue-400' },
   missed: { label: 'marcó la tarea como no hecha', Icon: X, color: 'text-red-400' },
   missed_corrected: { label: 'corrigió un fallo', Icon: Undo2, color: 'text-slate-400' },
   disputed: { label: 'puso en duda la confirmación', Icon: Flag, color: 'text-amber-400' },

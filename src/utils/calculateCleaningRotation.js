@@ -54,7 +54,8 @@ export function defaultCleaningSettings() {
     zones:         defaultCleaningZones(),
     rotationOrder: [],       // uids; vacío = orden de groupMembers
     activeDays:    [],       // 1=lunes..7=domingo; vacío = calendario sin configurar (vacío)
-    startDate:     null,     // 'YYYY-MM-DD'; se fija solo al guardar por primera vez
+    startDate:     null,     // 'YYYY-MM-DD'; se fija solo al guardar por primera vez / al cambiar activeDays
+    graceDays:     0,        // días extra tras la fecha asignada antes de marcar 'missed' (modo permisivo)
     penalty: {
       enabled:    true,
       fine:       false,

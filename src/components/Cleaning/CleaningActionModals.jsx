@@ -81,13 +81,13 @@ export function JustificationModal({ onSubmit, onClose, submitting }) {
   )
 }
 
-export function HistoricalCleaningModal({ date, settings, members, userProfile, isAdmin, onSubmit, onClose, submitting }) {
+export function HistoricalCleaningModal({ date, settings, members, userProfile, isAdmin, isFuture = false, onSubmit, onClose, submitting }) {
   const slots = settings.granularity === 'task'
     ? settings.zones || []
     : [{ id: 'day', label: 'Limpieza general', icon: '🧹' }]
   const [slotId, setSlotId] = useState(slots[0]?.id || 'day')
   const [assignedTo, setAssignedTo] = useState(userProfile?.id || '')
-  const [status, setStatus] = useState('done')
+  const [status, setStatus] = useState(isFuture ? 'pending' : 'done')
   const dateLabel = format(new Date(`${date}T00:00:00`), "d 'de' MMMM", { locale: es })
 
   async function submit(event) {
@@ -97,13 +97,22 @@ export function HistoricalCleaningModal({ date, settings, members, userProfile, 
   }
 
   return (
-    <ModalShell title="Añadir limpieza pasada" icon={<Check size={18} className="text-emerald-400"/>} onClose={onClose}>
+    <ModalShell
+      title={isFuture ? 'Añadir día extra' : 'Añadir limpieza pasada'}
+      icon={<Check size={18} className="text-emerald-400"/>}
+      onClose={onClose}
+    >
       <form onSubmit={submit} className="space-y-4">
-        <p className="text-sm text-slate-400">Registra qué ocurrió el {dateLabel}.</p>
-        {isAdmin && (
+        <p className="text-sm text-slate-400">
+          {isFuture
+            ? `Ese día no toca limpiar, pero puedes apuntarte igualmente para el ${dateLabel} — por ejemplo si quieres ir limpiando poco a poco o cubrir un hueco.`
+            : `Registra qué ocurrió el ${dateLabel}.`}
+        </p>
+        {(isAdmin || isFuture) && (
           <label className="block text-xs text-slate-400">Responsable
             <select value={assignedTo} onChange={event => setAssignedTo(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-2 text-sm text-white">
-              {members.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
+              {!isAdmin && <option value={userProfile?.id}>{userProfile?.name} (tú)</option>}
+              {isAdmin && members.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
             </select>
           </label>
         )}
@@ -114,19 +123,21 @@ export function HistoricalCleaningModal({ date, settings, members, userProfile, 
             </select>
           </label>
         )}
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" onClick={() => setStatus('done')}
-            className={`rounded-lg border px-3 py-2 text-sm transition-all ${status === 'done' ? 'border-emerald-500/50 bg-emerald-600/20 text-emerald-300' : 'border-slate-700 bg-slate-800 text-slate-400'}`}>
-            Hecha
-          </button>
-          <button type="button" onClick={() => setStatus('missed')}
-            className={`rounded-lg border px-3 py-2 text-sm transition-all ${status === 'missed' ? 'border-red-500/50 bg-red-600/20 text-red-300' : 'border-slate-700 bg-slate-800 text-slate-400'}`}>
-            No hecha
-          </button>
-        </div>
+        {!isFuture && (
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => setStatus('done')}
+              className={`rounded-lg border px-3 py-2 text-sm transition-all ${status === 'done' ? 'border-emerald-500/50 bg-emerald-600/20 text-emerald-300' : 'border-slate-700 bg-slate-800 text-slate-400'}`}>
+              Hecha
+            </button>
+            <button type="button" onClick={() => setStatus('missed')}
+              className={`rounded-lg border px-3 py-2 text-sm transition-all ${status === 'missed' ? 'border-red-500/50 bg-red-600/20 text-red-300' : 'border-slate-700 bg-slate-800 text-slate-400'}`}>
+              No hecha
+            </button>
+          </div>
+        )}
         <button type="submit" disabled={submitting || !slots.length || !assignedTo}
           className={`w-full rounded-xl py-2.5 text-sm font-medium text-white disabled:opacity-50 ${status === 'missed' ? 'bg-red-600 hover:bg-red-500' : 'bg-emerald-600 hover:bg-emerald-500'}`}>
-          {status === 'missed' ? 'Registrar fallo y penalizar' : 'Añadir como hecha'}
+          {isFuture ? 'Añadir día' : status === 'missed' ? 'Registrar fallo y penalizar' : 'Añadir como hecha'}
         </button>
       </form>
     </ModalShell>

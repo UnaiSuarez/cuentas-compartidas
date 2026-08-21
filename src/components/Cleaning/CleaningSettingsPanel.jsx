@@ -19,6 +19,7 @@ export default function CleaningSettingsPanel({ settings, members, onSave, onClo
   const [penaltyEnabled, setPenaltyEnabled] = useState(settings.penalty?.enabled ?? true)
   const [penaltyFine,    setPenaltyFine]    = useState(settings.penalty?.fine ?? false)
   const [fineAmount,     setFineAmount]     = useState(settings.penalty?.fineAmount ?? 2)
+  const [graceDays,      setGraceDays]      = useState(settings.graceDays ?? 0)
   const [saving, setSaving] = useState(false)
 
   function toggleDay(iso) {
@@ -53,11 +54,18 @@ export default function CleaningSettingsPanel({ settings, members, onSave, onClo
   async function handleSave() {
     setSaving(true)
     try {
+      // La rotación empieza a contar desde hoy: la primera vez que se
+      // configura, y también cada vez que cambian los días activos — si no,
+      // cambiar de "martes" a "jueves" dos semanas después resucitaría todos
+      // los jueves ya pasados como si siempre hubieran estado programados
+      // (con sus fallos y multas retroactivos). El historial ya guardado
+      // (tareas con documento) no se toca, sigue viéndose igual.
+      const activeDaysChanged = JSON.stringify([...activeDays].sort()) !== JSON.stringify([...(settings.activeDays || [])].sort())
+      const startDate = (!settings.startDate || activeDaysChanged) ? todayStr() : settings.startDate
+
       await onSave({
-        mode, granularity, zones, rotationOrder: displayOrder, activeDays,
-        // La rotación empieza a contar desde que se configura por primera vez,
-        // nunca desde antes — así el calendario no aparece ya relleno.
-        startDate: settings.startDate || todayStr(),
+        mode, granularity, zones, rotationOrder: displayOrder, activeDays, startDate,
+        graceDays: Number(graceDays) || 0,
         penalty: { enabled: penaltyEnabled, fine: penaltyFine, fineAmount: Number(fineAmount) || 0 },
       })
       onClose()
@@ -103,6 +111,12 @@ export default function CleaningSettingsPanel({ settings, members, onSave, onClo
         </div>
         {activeDays.length === 0 && (
           <p className="text-xs text-slate-500 mt-1.5">Sin días marcados, el calendario no genera ninguna tarea.</p>
+        )}
+        {settings.startDate && (
+          <p className="text-xs text-slate-600 mt-1.5">
+            Si cambias los días, la rotación automática empieza a contar de nuevo desde hoy
+            (lo ya registrado no se toca).
+          </p>
         )}
       </div>
 
@@ -173,6 +187,20 @@ export default function CleaningSettingsPanel({ settings, members, onSave, onClo
           </div>
         </div>
       )}
+
+      {/* Margen de gracia */}
+      <div>
+        <label className="text-xs text-slate-400 mb-1.5 block">Margen de gracia</label>
+        <div className="flex items-center gap-2">
+          <input type="number" min="0" max="14" value={graceDays} onChange={e => setGraceDays(e.target.value)}
+            className="w-20 bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white text-center focus:outline-none focus:ring-1 focus:ring-blue-500/40"/>
+          <span className="text-sm text-slate-400">
+            {Number(graceDays) > 0
+              ? `días extra para confirmar antes de contar como fallo (ej. tarea del martes, hasta ${Number(graceDays) === 1 ? '1 día' : `${graceDays} días`} después)`
+              : 'sin margen: cuenta como fallo el mismo día si no se confirma'}
+          </span>
+        </div>
+      </div>
 
       {/* Penalización */}
       <div>
