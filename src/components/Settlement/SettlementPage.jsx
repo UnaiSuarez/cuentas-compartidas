@@ -5,7 +5,7 @@ import { Plus }          from 'lucide-react'
 import { animate, svg }  from 'animejs'
 import { useApp }        from '../../context/AppContext'
 import { useSettlement } from '../../hooks/useSettlement'
-import { formatCurrency, amountColor } from '../../utils/formatters'
+import { formatCurrency, amountColor, formatDate } from '../../utils/formatters'
 import { getAvatarByKey } from '../../assets/avatars'
 import { revealOnScroll } from '../../utils/animeHelpers'
 import Confetti           from '../Common/Confetti'
@@ -44,8 +44,9 @@ function AnimatedArrow({ delay = 0 }) {
 
 export default function SettlementPage() {
   const navigate = useNavigate()
-  const { userProfile, groupMembers } = useApp()
-  const { summary }                   = useSettlement()
+  const { userProfile, groupMembers, groupInfo } = useApp()
+  const { summary }                              = useSettlement()
+  const departedBalances = groupInfo?.departedBalances || []
 
   const getMemberName = id => groupMembers.find(m => m.id === id)?.name || '?'
 
@@ -210,6 +211,35 @@ export default function SettlementPage() {
           <p className="text-4xl mb-2">🎉</p>
           <p className="text-emerald-400 font-semibold">¡Sin deudas!</p>
           <p className="text-slate-400 text-sm mt-1">Todos los saldos están equilibrados.</p>
+        </div>
+      )}
+
+      {/* Saldos de quienes ya no están: no se pierden, solo dejan de gestionarse desde la app */}
+      {departedBalances.length > 0 && (
+        <div className="glass rounded-2xl p-5">
+          <p className="text-slate-400 text-xs uppercase tracking-wider mb-1">Saldos de quienes ya no están</p>
+          <p className="text-slate-600 text-xs mb-4">
+            Se fueron con un saldo sin liquidar — queda registrado aquí, no en el fondo colectivo.
+          </p>
+          <div className="space-y-2">
+            {departedBalances.map((d, i) => (
+              <div key={`${d.uid}-${i}`} className="flex items-center gap-3 p-3 rounded-xl bg-slate-800/40 opacity-80">
+                <div className="shrink-0">
+                  {(() => { const Av = getAvatarByKey(d.avatar); return Av
+                    ? <Av state="normal" color={d.color || '#64748b'} size={36}/>
+                    : <div className="w-9 h-9 rounded-full bg-slate-700"/>
+                  })()}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-white text-sm font-medium truncate">{d.name}</p>
+                  <p className="text-slate-500 text-xs">Salió el {formatDate(d.leftAt)}</p>
+                </div>
+                <p className={`text-sm font-bold tabular-nums shrink-0 ${amountColor(d.balance)}`}>
+                  {formatCurrency(d.balance, true)}
+                </p>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

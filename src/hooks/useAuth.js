@@ -170,8 +170,20 @@ export function useAuth() {
    * El usuario abandona una sala.
    * Si es admin y quedan miembros → el siguiente hereda el rol de admin.
    * Si es el único miembro → la sala queda vacía (sin borrar datos históricos).
+   *
+   * Bloqueado si tiene saldo pendiente (sin excepción): salir con deudas sin
+   * saldar hacía que esa parte desapareciera de las cuentas del grupo sin
+   * avisar a nadie — `memberSnapshot.balance` (calculado por quien llama, con
+   * calculateBalances) decide si se permite.
    */
-  async function leaveGroup(uid, groupId) {
+  async function leaveGroup(uid, groupId, memberSnapshot = {}) {
+    const balance = Number(memberSnapshot.balance) || 0
+    if (Math.abs(balance) > 0.01) {
+      const msg = `No puedes salir con un saldo de ${balance.toFixed(2)}€ sin liquidar. Ingresa el importe que debes o pide que te paguen antes de salir.`
+      setError(msg)
+      throw new Error(msg)
+    }
+
     setLoading(true)
     setError(null)
     try {
@@ -205,8 +217,22 @@ export function useAuth() {
 
   /**
    * El admin expulsa a un miembro de la sala.
+   *
+   * Igual que `leaveGroup`, bloqueado por defecto si el expulsado tiene saldo
+   * pendiente. A diferencia de salir por cuenta propia, aquí sí hace falta una
+   * vía de escape (`force`) para alguien inalcanzable que nunca va a saldar
+   * — al forzarlo, ese saldo queda guardado como foto fija en
+   * `groups/{groupId}.departedBalances` (nombre, importe, fecha) en vez de
+   * desaparecer sin más: se puede ver después en Liquidación.
    */
-  async function removeMember(adminUid, targetUid, groupId) {
+  async function removeMember(adminUid, targetUid, groupId, memberSnapshot = {}, force = false) {
+    const balance = Number(memberSnapshot.balance) || 0
+    if (!force && Math.abs(balance) > 0.01) {
+      const msg = `${memberSnapshot.name || 'Este miembro'} tiene un saldo de ${balance.toFixed(2)}€ sin liquidar.`
+      setError(msg)
+      throw new Error(msg)
+    }
+
     setLoading(true)
     setError(null)
     try {
@@ -214,11 +240,19 @@ export function useAuth() {
       if (!groupSnap.exists()) throw new Error('Sala no encontrada')
       if (groupSnap.data().createdBy !== adminUid) throw new Error('Sin permisos de admin')
 
-      await updateDoc(doc(db, 'groups', groupId), {
-        memberIds: arrayRemove(targetUid),
-        updatedAt: serverTimestamp(),
-      })
+      const groupUpdate = { memberIds: arrayRemove(targetUid), updatedAt: serverTimestamp() }
+      if (Math.abs(balance) > 0.01) {
+        groupUpdate.departedBalances = arrayUnion({
+          uid: targetUid,
+          name: memberSnapshot.name || 'Alguien',
+          avatar: memberSnapshot.avatar || null,
+          color: memberSnapshot.color || null,
+          balance,
+          leftAt: new Date().toISOString(),
+        })
+      }
 
+      await updateDoc(doc(db, 'groups', groupId), groupUpdate)
       await updateDoc(doc(db, 'users', targetUid), {
         groupIds:  arrayRemove(groupId),
         updatedAt: serverTimestamp(),

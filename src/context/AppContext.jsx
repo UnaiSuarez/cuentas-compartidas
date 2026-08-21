@@ -86,6 +86,14 @@ export function AppProvider({ children }) {
             : profile.groupId ? [profile.groupId] : []
           setUserGroupIds(gIds)
 
+          // Migra cuentas antiguas sin groupIds en Firestore: las reglas de
+          // seguridad de /users comparan groupIds entre perfiles para decidir
+          // quién puede ver a quién, así que debe existir de verdad en el doc,
+          // no solo normalizado en memoria.
+          if (!profile.groupIds?.length && gIds.length) {
+            updateDoc(doc(db, 'users', fbUser.uid), { groupIds: gIds }).catch(() => {})
+          }
+
           // Carga info básica de cada sala
           const rooms = await loadUserRooms(gIds)
           setUserRooms(rooms)
@@ -161,6 +169,7 @@ export function AppProvider({ children }) {
         code:      data.code,
         createdBy: data.createdBy,
         memberIds: data.memberIds,
+        departedBalances: data.departedBalances || [],
       })
       const memberProfiles = await loadMemberProfiles(data.memberIds || [])
       setGroupMembers(memberProfiles)
@@ -220,13 +229,16 @@ export function AppProvider({ children }) {
 
   async function loadMemberProfiles(uids) {
     if (!uids.length) return []
-    const profiles = await Promise.all(
+    // allSettled a propósito: si un perfil falla al leerse (permisos, doc
+    // borrado...) no debe tumbar la carga de todo el grupo para los demás.
+    const results = await Promise.allSettled(
       uids.map(async uid => {
         const snap = await getDoc(doc(db, 'users', uid))
         return snap.exists() ? { id: uid, ...snap.data() } : null
       })
     )
-    return profiles.filter(Boolean)
+    results.forEach(r => { if (r.status === 'rejected') console.warn('[loadMemberProfiles]', r.reason?.message) })
+    return results.filter(r => r.status === 'fulfilled' && r.value).map(r => r.value)
   }
 
   async function loadUserRooms(groupIds) {

@@ -13,6 +13,7 @@
  */
 
 import { calculateBalances } from './calculateSettlement'
+import { auth } from '../config/firebase'
 
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send'
 
@@ -42,9 +43,12 @@ async function postExpo(messages) {
 async function postWebPush(subscriptions, title, body, data) {
   if (!subscriptions.length) return
   try {
+    // El endpoint exige un ID token de Firebase Auth — sin sesión, no hay envío.
+    const idToken = await auth.currentUser?.getIdToken()
+    if (!idToken) return
     await fetch('/api/send-push', {
       method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
       body:    JSON.stringify({ subscriptions, title, body, data }),
     })
   } catch (e) {

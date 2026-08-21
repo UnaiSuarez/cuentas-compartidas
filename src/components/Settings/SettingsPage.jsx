@@ -6,6 +6,8 @@ import {
 } from 'lucide-react'
 import { useApp }        from '../../context/AppContext'
 import { useAuth }       from '../../hooks/useAuth'
+import { useSettlement } from '../../hooks/useSettlement'
+import { formatCurrency } from '../../utils/formatters'
 import { getAvatarByKey, AVATARS, AVATAR_COLORS } from '../../assets/avatars'
 
 export default function SettingsPage() {
@@ -16,6 +18,7 @@ export default function SettingsPage() {
     isAdmin, clearActiveGroup, categories,
   } = useApp()
   const { leaveGroup, removeMember, loading: authLoading } = useAuth()
+  const { summary } = useSettlement()
 
   const [copied,         setCopied]         = useState(false)
   const [editingProfile, setEditingProfile] = useState(false)
@@ -32,7 +35,9 @@ export default function SettingsPage() {
   const [savingCats,  setSavingCats]  = useState(false)
 
   const [confirmLeave,  setConfirmLeave]  = useState(false)
+  const [leaveError,    setLeaveError]    = useState(null)
   const [removingId,    setRemovingId]    = useState(null)
+  const [removeBlocked, setRemoveBlocked] = useState(null) // { targetId, name, balance } | null
 
   const uid = userProfile?.id
 
@@ -101,18 +106,34 @@ export default function SettingsPage() {
   }
 
   async function handleLeave() {
+    setLeaveError(null)
     try {
-      await leaveGroup(uid, groupId)
+      const balance = summary.balances[uid] ?? 0
+      await leaveGroup(uid, groupId, {
+        name: userProfile?.name, avatar: userProfile?.avatar, color: userProfile?.color, balance,
+      })
       clearActiveGroup()
-    } catch (_) {}
-    setConfirmLeave(false)
+      setConfirmLeave(false)
+    } catch (e) {
+      setLeaveError(e.message)
+    }
   }
 
-  async function handleRemove(targetId) {
+  async function handleRemove(targetId, force = false) {
     setRemovingId(targetId)
     try {
-      await removeMember(uid, targetId, groupId)
-    } catch (_) {}
+      const member  = groupMembers.find(m => m.id === targetId)
+      const balance = summary.balances[targetId] ?? 0
+      await removeMember(uid, targetId, groupId, {
+        name: member?.name, avatar: member?.avatar, color: member?.color, balance,
+      }, force)
+      setRemoveBlocked(null)
+    } catch {
+      const balance = summary.balances[targetId] ?? 0
+      if (!force && Math.abs(balance) > 0.01) {
+        setRemoveBlocked({ targetId, name: groupMembers.find(m => m.id === targetId)?.name, balance })
+      }
+    }
     setRemovingId(null)
   }
 
@@ -255,29 +276,55 @@ export default function SettingsPage() {
             const isMe  = m.id === uid
             const mIsAdmin = m.id === groupInfo?.createdBy
             return (
-              <div key={m.id} className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-800/40">
-                <Av state="normal" color={m.color || '#2563eb'} size={36}/>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <p className="text-white text-sm font-medium truncate">{m.name}</p>
-                    {isMe   && <span className="text-blue-400 text-xs shrink-0">(tú)</span>}
-                    {mIsAdmin && <Crown size={11} className="text-amber-400 shrink-0"/>}
+              <div key={m.id}>
+                <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-800/40">
+                  <Av state="normal" color={m.color || '#2563eb'} size={36}/>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-white text-sm font-medium truncate">{m.name}</p>
+                      {isMe   && <span className="text-blue-400 text-xs shrink-0">(tú)</span>}
+                      {mIsAdmin && <Crown size={11} className="text-amber-400 shrink-0"/>}
+                    </div>
+                    <p className="text-slate-500 text-xs truncate">{m.email}</p>
                   </div>
-                  <p className="text-slate-500 text-xs truncate">{m.email}</p>
+                  {isAdmin && !isMe && (
+                    <button
+                      onClick={() => handleRemove(m.id)}
+                      disabled={removingId === m.id || authLoading}
+                      className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10
+                                 transition-all disabled:opacity-40"
+                      title="Expulsar miembro"
+                    >
+                      {removingId === m.id
+                        ? <div className="w-4 h-4 border-2 border-slate-500 border-t-transparent rounded-full animate-spin"/>
+                        : <Trash2 size={14}/>
+                      }
+                    </button>
+                  )}
                 </div>
-                {isAdmin && !isMe && (
-                  <button
-                    onClick={() => handleRemove(m.id)}
-                    disabled={removingId === m.id || authLoading}
-                    className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10
-                               transition-all disabled:opacity-40"
-                    title="Expulsar miembro"
-                  >
-                    {removingId === m.id
-                      ? <div className="w-4 h-4 border-2 border-slate-500 border-t-transparent rounded-full animate-spin"/>
-                      : <Trash2 size={14}/>
-                    }
-                  </button>
+                {removeBlocked?.targetId === m.id && (
+                  <div className="mt-1.5 bg-amber-500/10 border border-amber-500/30 rounded-xl p-3">
+                    <p className="text-amber-300 text-xs mb-2">
+                      {removeBlocked.name} tiene un saldo de {formatCurrency(removeBlocked.balance)} sin liquidar.
+                      Si lo expulsas de todas formas, ese saldo quedará guardado como pendiente de alguien fuera
+                      del grupo (visible en Liquidación) — no se le podrá reclamar desde la app.
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => handleRemove(m.id, true)}
+                        disabled={removingId === m.id}
+                        className="flex-1 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white py-1.5 rounded-lg text-xs font-medium transition-all"
+                      >
+                        Expulsar de todas formas
+                      </button>
+                      <button
+                        onClick={() => setRemoveBlocked(null)}
+                        className="px-3 bg-slate-700 hover:bg-slate-600 text-slate-300 py-1.5 rounded-lg text-xs transition-all"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
             )
@@ -380,7 +427,7 @@ export default function SettingsPage() {
           </button>
           {!confirmLeave ? (
             <button
-              onClick={() => setConfirmLeave(true)}
+              onClick={() => { setConfirmLeave(true); setLeaveError(null) }}
               className="w-full flex items-center gap-3 px-4 py-3 bg-red-500/10 rounded-xl
                          text-red-400 hover:bg-red-500/20 transition-all text-sm"
             >
@@ -388,27 +435,43 @@ export default function SettingsPage() {
             </button>
           ) : (
             <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-4">
-              <p className="text-red-300 text-sm mb-3">
-                ¿Seguro que quieres abandonar «{groupInfo?.name}»?
-                {isAdmin && groupMembers.length > 1 && (
-                  <span className="block text-red-400/70 text-xs mt-1">
-                    Eres el admin. El rol pasará al siguiente miembro.
-                  </span>
-                )}
-              </p>
-              <div className="flex gap-2">
-                <button
-                  onClick={handleLeave}
-                  disabled={authLoading}
-                  className="flex-1 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white py-2 rounded-lg text-sm font-medium transition-all"
-                >
-                  {authLoading ? 'Saliendo…' : 'Sí, abandonar'}
-                </button>
-                <button onClick={() => setConfirmLeave(false)}
-                  className="px-4 bg-slate-700 hover:bg-slate-600 text-slate-300 py-2 rounded-lg text-sm transition-all">
-                  Cancelar
-                </button>
-              </div>
+              {(() => {
+                const myBalance = summary.balances[uid] ?? 0
+                const pending   = Math.abs(myBalance) > 0.01
+                return (
+                  <>
+                    <p className="text-red-300 text-sm mb-3">
+                      ¿Seguro que quieres abandonar «{groupInfo?.name}»?
+                      {isAdmin && groupMembers.length > 1 && (
+                        <span className="block text-red-400/70 text-xs mt-1">
+                          Eres el admin. El rol pasará al siguiente miembro.
+                        </span>
+                      )}
+                    </p>
+                    {pending && (
+                      <p className="text-amber-300 text-xs mb-3">
+                        Tienes un saldo de {formatCurrency(myBalance)} sin liquidar.
+                        {myBalance < 0 ? ' Añade un ingreso' : ' Pide que te paguen'} antes de poder salir.
+                      </p>
+                    )}
+                    {leaveError && <p className="text-amber-300 text-xs mb-3">{leaveError}</p>}
+                    <div className="flex gap-2">
+                      <button
+                        onClick={handleLeave}
+                        disabled={authLoading || pending}
+                        title={pending ? 'Liquida tu saldo antes de salir' : undefined}
+                        className="flex-1 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white py-2 rounded-lg text-sm font-medium transition-all"
+                      >
+                        {authLoading ? 'Saliendo…' : 'Sí, abandonar'}
+                      </button>
+                      <button onClick={() => setConfirmLeave(false)}
+                        className="px-4 bg-slate-700 hover:bg-slate-600 text-slate-300 py-2 rounded-lg text-sm transition-all">
+                        Cancelar
+                      </button>
+                    </div>
+                  </>
+                )
+              })()}
             </div>
           )}
         </div>
