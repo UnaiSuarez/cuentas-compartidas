@@ -46,12 +46,16 @@ function AnimatedButton({ onClick, className, children, 'data-tutorial': dataTut
   )
 }
 
-/** Extrae timestamp comparable de una transacción (createdAt > date como fallback) */
-function getTxTimestamp(tx) {
+/** Fecha de la transacción (la que se eligió en el formulario) */
+function getTxDate(tx) {
+  return tx.date?.toDate ? tx.date.toDate().getTime() : new Date(tx.date).getTime()
+}
+
+/** Cuándo se añadió el registro (fallback a la fecha si no hay createdAt) */
+function getTxCreatedAt(tx) {
   if (tx.createdAt?.toDate) return tx.createdAt.toDate().getTime()
   if (tx.createdAt)         return new Date(tx.createdAt).getTime()
-  if (tx.date?.toDate)      return tx.date.toDate().getTime()
-  return new Date(tx.date).getTime()
+  return getTxDate(tx)
 }
 
 /** Formatea Date → "YYYY-MM-DD" para input[type=date] */
@@ -72,6 +76,7 @@ export default function TransactionList() {
   const [typeFilter,   setTypeFilter]   = useState('all')
   const [catFilter,    setCatFilter]    = useState('')
   const [sortOrder,    setSortOrder]    = useState('newest')  // 'newest' | 'oldest'
+  const [sortBy,       setSortBy]       = useState('date')    // 'date' (fecha del gasto) | 'added' (cuándo se añadió)
   const [specificDate, setSpecificDate] = useState('')        // 'YYYY-MM-DD' | ''
   const [deleting,     setDeleting]     = useState(null)
   const [showExport,   setShowExport]   = useState(false)
@@ -117,14 +122,18 @@ export default function TransactionList() {
     })
   }, [transactions, search, dateFilter, typeFilter, catFilter, specificDate, groupMembers])
 
-  // ── Ordenación por createdAt (o date como fallback)
-  const sorted = useMemo(() => (
-    [...filtered].sort((a, b) =>
-      sortOrder === 'newest'
-        ? getTxTimestamp(b) - getTxTimestamp(a)
-        : getTxTimestamp(a) - getTxTimestamp(b)
-    )
-  ), [filtered, sortOrder])
+  // ── Ordenación: por fecha del gasto o por cuándo se añadió, con desempate
+  // por el otro criterio (así dos gastos del mismo día quedan por orden de alta)
+  const sorted = useMemo(() => {
+    const primary   = sortBy === 'added' ? getTxCreatedAt : getTxDate
+    const secondary = sortBy === 'added' ? getTxDate : getTxCreatedAt
+    const dir = sortOrder === 'newest' ? -1 : 1
+    return [...filtered].sort((a, b) => {
+      const diff = (primary(a) - primary(b)) * dir
+      if (diff !== 0) return diff
+      return secondary(b) - secondary(a)
+    })
+  }, [filtered, sortOrder, sortBy])
 
   // ── Recorte visual (no afecta a los cálculos de saldo, que usan siempre
   // el histórico completo de `transactions` desde AppContext)
@@ -136,7 +145,7 @@ export default function TransactionList() {
     const items = listRef.current.querySelectorAll('[data-tx-item]')
     if (!items.length) return
     staggerReveal(items, { duration: 350, staggerMs: 30, translateY: 10 })
-  }, [visible.length, search, dateFilter, typeFilter, catFilter, specificDate, sortOrder])
+  }, [visible.length, search, dateFilter, typeFilter, catFilter, specificDate, sortOrder, sortBy])
 
   function openEdit(tx) { setEditData(tx);  setShowForm(true) }
   function openNew()    { setEditData(null); setShowForm(true) }
@@ -280,7 +289,27 @@ export default function TransactionList() {
 
       {/* ── Controles: ordenación + fecha concreta */}
       <div className="flex items-center gap-2 flex-wrap">
-        {/* Toggle orden */}
+        {/* Criterio de orden: fecha del gasto vs cuándo se añadió */}
+        <div className="flex items-center rounded-lg bg-slate-800/60 border border-slate-700/40 p-0.5">
+          <button
+            onClick={() => setSortBy('date')}
+            title="Ordenar por la fecha del gasto"
+            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-all
+                       ${sortBy === 'date' ? 'bg-blue-600/30 text-blue-300' : 'text-slate-400 hover:text-white'}`}
+          >
+            Fecha
+          </button>
+          <button
+            onClick={() => setSortBy('added')}
+            title="Ordenar por cuándo se añadió a la app"
+            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-all
+                       ${sortBy === 'added' ? 'bg-blue-600/30 text-blue-300' : 'text-slate-400 hover:text-white'}`}
+          >
+            Añadido
+          </button>
+        </div>
+
+        {/* Toggle dirección */}
         <button
           onClick={() => setSortOrder(o => o === 'newest' ? 'oldest' : 'newest')}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium
