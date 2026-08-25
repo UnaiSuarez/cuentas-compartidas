@@ -1,15 +1,21 @@
 /**
- * Notificaciones push, con dos canales independientes que se envían siempre juntos:
+ * Notificaciones push, con tres canales independientes que se envían siempre juntos:
  *
  *   1. Expo Push API — para la app móvil companion (token en member.pushToken).
  *      Directo desde el cliente a https://exp.host, sin servidor propio.
  *   2. Web Push — para el propio navegador, aunque esté cerrado
  *      (suscripción en member.webPushSubscription, ver utils/webPush.js).
- *      El único envío firmado con la clave privada VAPID pasa por la función
- *      serverless api/send-push.js — es la única pieza "con servidor" de la app.
+ *      El envío firmado con la clave privada VAPID pasa por la función
+ *      serverless api/send-push.js. Sujeto a las restricciones de segundo
+ *      plano del propio navegador/sistema operativo (ver Ajustes → Notificaciones).
+ *   3. Telegram — para quien haya vinculado su cuenta (member.telegramChatId,
+ *      ver utils/telegramLink.js). Llega como notificación nativa de la app
+ *      de Telegram, sin las restricciones de Web Push — canal alternativo
+ *      para quien tenga problemas con el navegador cerrado. Pasa por la
+ *      función serverless api/send-telegram.js.
  *
  * Flujo: usuario hace acción → esta utilidad construye título/cuerpo →
- *   los reparte a quien tenga token Expo y/o suscripción Web Push.
+ *   los reparte por los tres canales, a quien tenga cada uno configurado.
  */
 
 import { calculateBalances } from './calculateSettlement'
@@ -69,6 +75,31 @@ async function postWebPush(subscriptions, title, body, data) {
   }
 }
 
+// Mismo patrón de diagnóstico que postWebPush: devuelve el resultado real
+// en vez de fallar en silencio.
+async function postTelegram(chatIds, title, body) {
+  if (!chatIds.length) return { ok: false, reason: 'no-subscription' }
+  try {
+    const idToken = await auth.currentUser?.getIdToken()
+    if (!idToken) return { ok: false, reason: 'no-auth' }
+    const res    = await fetch('/api/send-telegram', {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+      body:    JSON.stringify({ chatIds, title, body }),
+    })
+    const result = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      console.warn('[push:telegram] servidor respondió', res.status, result)
+      return { ok: false, reason: 'server-error', status: res.status, ...result }
+    }
+    if (result.failed > 0) console.warn('[push:telegram] envío con fallos', result.details)
+    return { ok: (result.sent ?? 0) > 0, reason: result.sent ? null : 'zero-sent', ...result }
+  } catch (e) {
+    console.warn('[push:telegram]', e.message)
+    return { ok: false, reason: 'network-error', message: e.message }
+  }
+}
+
 function tokensOf(members, excludeId = null) {
   return members
     .filter(m => m.id !== excludeId)
@@ -83,20 +114,34 @@ function subscriptionsOf(members, excludeId = null) {
     .filter(Boolean)
 }
 
-/** Envía a todos los miembros (menos excludeId) por los dos canales. */
-async function dispatch(members, { title, body, data, excludeId = null }) {
-  const tokens = tokensOf(members, excludeId)
-  const subs   = subscriptionsOf(members, excludeId)
-  const [, webPush] = await Promise.all([
-    tokens.length ? postExpo(tokens.map(to => ({ to, title, body, sound: 'default', data }))) : null,
-    postWebPush(subs, title, body, data),
-  ])
-  return { webPush, subscriptionCount: subs.length }
+function telegramChatIdsOf(members, excludeId = null) {
+  return members
+    .filter(m => m.id !== excludeId)
+    .map(m => m.telegramChatId)
+    .filter(id => id != null)
 }
 
-/** Envía a un único miembro por los dos canales. */
+/** Envía a todos los miembros (menos excludeId) por los tres canales. */
+async function dispatch(members, { title, body, data, excludeId = null }) {
+  const tokens  = tokensOf(members, excludeId)
+  const subs    = subscriptionsOf(members, excludeId)
+  const chatIds = telegramChatIdsOf(members, excludeId)
+  const [, webPush, telegram] = await Promise.all([
+    tokens.length ? postExpo(tokens.map(to => ({ to, title, body, sound: 'default', data }))) : null,
+    postWebPush(subs, title, body, data),
+    postTelegram(chatIds, title, body),
+  ])
+  return { webPush, telegram, subscriptionCount: subs.length, telegramCount: chatIds.length }
+}
+
+/** Envía a un único miembro por los tres canales. */
 async function dispatchTo(member, { title, body, data }) {
-  if (!member) return { webPush: { ok: false, reason: 'no-member' }, subscriptionCount: 0 }
+  if (!member) {
+    return {
+      webPush: { ok: false, reason: 'no-member' }, telegram: { ok: false, reason: 'no-member' },
+      subscriptionCount: 0, telegramCount: 0,
+    }
+  }
   return dispatch([member], { title, body, data })
 }
 
@@ -228,7 +273,7 @@ export async function notifyCleaningUnassigned(zoneLabel, dateLabel, groupMember
 export async function notifyTestPush(member) {
   return dispatchTo(member, {
     title: '🔔 Notificación de prueba',
-    body:  'Si ves esto (con la app cerrada), Web Push funciona correctamente.',
+    body:  'Si ves esto (con la app cerrada), la cadena funciona correctamente.',
     data:  { screen: 'ajustes' },
   })
 }

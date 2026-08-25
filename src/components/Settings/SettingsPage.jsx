@@ -1,8 +1,8 @@
-import { useState }      from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { motion }        from 'framer-motion'
 import {
   Copy, Check, Moon, Sun, Users, Tag, User,
-  Crown, LogOut, Trash2, Plus, X, Save, ChevronRight, Bell,
+  Crown, LogOut, Trash2, Plus, X, Save, ChevronRight, Bell, Send, Link2Off,
 } from 'lucide-react'
 import { useApp }        from '../../context/AppContext'
 import { useAuth }       from '../../hooks/useAuth'
@@ -10,6 +10,9 @@ import { useSettlement } from '../../hooks/useSettlement'
 import { formatCurrency } from '../../utils/formatters'
 import { getAvatarByKey, AVATARS, AVATAR_COLORS } from '../../assets/avatars'
 import { notifyTestPush } from '../../utils/pushNotifications'
+import { createLinkCode, watchLinkCode, deleteLinkCode } from '../../utils/telegramLink'
+
+const TELEGRAM_BOT_USERNAME = import.meta.env.VITE_TELEGRAM_BOT_USERNAME
 
 export default function SettingsPage() {
   const {
@@ -42,6 +45,12 @@ export default function SettingsPage() {
 
   const [testPushState,  setTestPushState]  = useState('idle') // 'idle' | 'sending' | 'sent' | 'error'
   const [testPushDetail, setTestPushDetail] = useState(null)
+
+  const [telegramLinking, setTelegramLinking] = useState(false)
+  const telegramCleanupRef = useRef(null)
+  const telegramCodeRef    = useRef(null)
+
+  useEffect(() => () => telegramCleanupRef.current?.(), [])
 
   const uid = userProfile?.id
 
@@ -168,6 +177,36 @@ export default function SettingsPage() {
       setTestPushState('error')
       setTestPushDetail(e.message)
     }
+  }
+
+  async function startTelegramLink() {
+    if (!TELEGRAM_BOT_USERNAME || !uid) return
+    setTelegramLinking(true)
+    const code = await createLinkCode(uid)
+    telegramCodeRef.current = code
+    window.open(`https://t.me/${TELEGRAM_BOT_USERNAME}?start=${code}`, '_blank')
+
+    telegramCleanupRef.current?.()
+    telegramCleanupRef.current = watchLinkCode(code, async (chatId) => {
+      await updateUserProfile({ telegramChatId: chatId })
+      await deleteLinkCode(code)
+      telegramCleanupRef.current?.()
+      telegramCleanupRef.current = null
+      telegramCodeRef.current    = null
+      setTelegramLinking(false)
+    })
+  }
+
+  function cancelTelegramLink() {
+    telegramCleanupRef.current?.()
+    telegramCleanupRef.current = null
+    if (telegramCodeRef.current) deleteLinkCode(telegramCodeRef.current)
+    telegramCodeRef.current = null
+    setTelegramLinking(false)
+  }
+
+  async function unlinkTelegram() {
+    await updateUserProfile({ telegramChatId: null })
   }
 
   const MyAvatar = getAvatarByKey(userProfile?.avatar)
@@ -488,6 +527,39 @@ export default function SettingsPage() {
             pestaña normal no funcionan en absoluto, es una limitación de Apple.
           </li>
         </ul>
+
+        {/* Telegram: canal alternativo sin las restricciones de segundo plano de arriba */}
+        <div className="mt-4 pt-4 border-t border-slate-800/60">
+          {userProfile?.telegramChatId ? (
+            <div className="flex items-center gap-3">
+              <div className="flex-1 flex items-center gap-2 px-4 py-3 bg-emerald-600/10 border border-emerald-500/20 rounded-xl text-sm text-emerald-400">
+                <Send size={16}/> Telegram vinculado
+              </div>
+              <button
+                onClick={unlinkTelegram}
+                title="Desvincular Telegram"
+                className="p-3 rounded-xl text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
+              >
+                <Link2Off size={16}/>
+              </button>
+            </div>
+          ) : TELEGRAM_BOT_USERNAME ? (
+            <>
+              <button
+                onClick={telegramLinking ? cancelTelegramLink : startTelegramLink}
+                className="flex items-center gap-3 w-full px-4 py-3 rounded-xl transition-all text-sm
+                           bg-slate-800/60 text-slate-300 hover:text-white hover:bg-slate-700"
+              >
+                <Send size={18}/>
+                <span>{telegramLinking ? 'Esperando confirmación en Telegram… (toca para cancelar)' : 'Vincular Telegram'}</span>
+              </button>
+              <p className="text-xs text-slate-600 mt-2">
+                Canal alternativo a Web Push: llega como mensaje del bot, sin las restricciones de arriba.
+                Se abrirá Telegram — pulsa "Iniciar" en el chat con el bot y vuelve aquí.
+              </p>
+            </>
+          ) : null}
+        </div>
       </div>
 
       {/* ── Cambiar de sala ───────────────────────────────────────────────── */}
