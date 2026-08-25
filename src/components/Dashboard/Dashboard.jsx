@@ -9,6 +9,7 @@ import { setupTilt, revealOnScroll }   from '../../utils/animeHelpers'
 import AvatarScene        from './AvatarScene'
 import BalanceCard        from './BalanceCard'
 import BalanceExplainer   from './BalanceExplainer'
+import CleaningReminderCard from './CleaningReminderCard'
 
 /** Tarjeta con tilt 3D y scroll reveal */
 function TiltCard({ children, className, delay = 0 }) {
@@ -154,6 +155,8 @@ export default function Dashboard() {
           </p>
         </motion.div>
       )}
+
+      <CleaningReminderCard/>
 
       {/* Tarjetas de resumen con tilt 3D y scroll reveal */}
       <div ref={summaryGridRef} className="grid grid-cols-2 lg:grid-cols-5 gap-3" style={{ opacity: 0 }}>

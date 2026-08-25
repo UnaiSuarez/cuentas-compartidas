@@ -96,7 +96,7 @@ function MobileNavItem({ to, icon: Icon, label, unreadCount }) {
       to={to}
       end={to === '/'}
       className={({ isActive: a }) =>
-        `flex flex-col items-center gap-0.5 p-2 rounded-xl relative transition-colors
+        `flex shrink-0 flex-col items-center gap-0.5 px-2.5 py-1.5 rounded-xl relative transition-colors
          ${a ? 'text-blue-400' : 'text-slate-500'}`
       }
     >
@@ -221,9 +221,13 @@ export default function Navbar() {
       </aside>
 
       {/* ── Navbar móvil inferior ────────────────────────────────────────── */}
+      {/* overflow-x-auto: en pantallas estrechas los 7 items no caben todos a la
+          vez (ej. "Ajustes" quedaba fuera de la vista sin forma de llegar a él);
+          ahora, si no caben, se puede deslizar horizontalmente en vez de ocultarse. */}
       <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40
                       bg-slate-900/95 border-t border-slate-800/60
-                      flex justify-around items-center py-1.5 px-1">
+                      flex items-center justify-around gap-0.5 py-1.5 px-2
+                      overflow-x-auto scrollbar-hide">
         {NAV_ITEMS.map(({ to, icon, label }) => (
           <MobileNavItem key={to} to={to} icon={icon} label={label} unreadCount={unreadCount}/>
         ))}
