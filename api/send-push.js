@@ -77,8 +77,19 @@ export default async function handler(req, res) {
     subscriptions.map(sub => webpush.sendNotification(sub, payload))
   )
 
-  const sent   = results.filter(r => r.status === 'fulfilled').length
-  const failed = results.length - sent
+  // Antes solo se contaba sent/failed sin guardar el motivo — un fallo real
+  // (VAPID mal puesta, suscripción caducada — statusCode 404/410 típico de
+  // Chrome/FCM cuando el navegador ya no la reconoce, etc.) quedaba invisible
+  // tanto en los logs de Vercel como en la respuesta al cliente.
+  const details = results.map(r => r.status === 'fulfilled'
+    ? { ok: true }
+    : { ok: false, statusCode: r.reason?.statusCode ?? null, message: r.reason?.body || r.reason?.message || 'Error desconocido' }
+  )
 
-  res.status(200).json({ sent, failed })
+  const sent   = details.filter(d => d.ok).length
+  const failed = details.length - sent
+
+  if (failed) console.error('[send-push] fallos:', JSON.stringify(details.filter(d => !d.ok)))
+
+  res.status(200).json({ sent, failed, details })
 }

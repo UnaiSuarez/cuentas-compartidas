@@ -40,7 +40,8 @@ export default function SettingsPage() {
   const [removingId,    setRemovingId]    = useState(null)
   const [removeBlocked, setRemoveBlocked] = useState(null) // { targetId, name, balance } | null
 
-  const [testPushState, setTestPushState] = useState('idle') // 'idle' | 'sending' | 'sent'
+  const [testPushState,  setTestPushState]  = useState('idle') // 'idle' | 'sending' | 'sent' | 'error'
+  const [testPushDetail, setTestPushDetail] = useState(null)
 
   const uid = userProfile?.id
 
@@ -148,12 +149,24 @@ export default function SettingsPage() {
 
   async function sendTestPush() {
     setTestPushState('sending')
+    setTestPushDetail(null)
     try {
-      await notifyTestPush(userProfile)
-      setTestPushState('sent')
-      setTimeout(() => setTestPushState('idle'), 3000)
-    } catch {
-      setTestPushState('idle')
+      const result = await notifyTestPush(userProfile)
+      if (!result?.subscriptionCount) {
+        setTestPushState('error')
+        setTestPushDetail('No tienes ninguna suscripción de Web Push guardada. Revisa el permiso de notificaciones del navegador y recarga la página.')
+      } else if (result.webPush?.ok) {
+        setTestPushState('sent')
+        setTestPushDetail(null)
+        setTimeout(() => setTestPushState('idle'), 5000)
+      } else {
+        setTestPushState('error')
+        const serverMsg = result.webPush?.details?.find(d => !d.ok)?.message || result.webPush?.message
+        setTestPushDetail(serverMsg || 'El servidor no pudo enviarla. Revisa los logs de la función send-push en Vercel.')
+      }
+    } catch (e) {
+      setTestPushState('error')
+      setTestPushDetail(e.message)
     }
   }
 
@@ -437,19 +450,44 @@ export default function SettingsPage() {
           className={`flex items-center gap-3 w-full px-4 py-3 rounded-xl transition-all text-sm
                      ${testPushState === 'sent'
                        ? 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/30'
+                       : testPushState === 'error'
+                       ? 'bg-red-600/20 text-red-400 border border-red-500/30'
                        : 'bg-slate-800/60 text-slate-300 hover:text-white hover:bg-slate-700'}
                      disabled:opacity-60`}
         >
           {testPushState === 'sent' ? <Check size={18}/> : <Bell size={18}/>}
           <span>
             {testPushState === 'sending' ? 'Enviando…'
-              : testPushState === 'sent' ? 'Enviada — revisa tu dispositivo'
+              : testPushState === 'sent' ? 'Enviada por el servidor — revisa tu dispositivo'
+              : testPushState === 'error' ? 'No se pudo enviar'
               : 'Enviar notificación de prueba'}
           </span>
         </button>
+        {testPushDetail && (
+          <p className="text-xs text-red-300/80 mt-2">{testPushDetail}</p>
+        )}
         <p className="text-xs text-slate-600 mt-2">
-          Te la manda a ti mismo. Cierra del todo el navegador antes de pulsar para comprobar que llega igualmente.
+          Te la manda a ti mismo. Si el botón dice "Enviada" pero no aparece nada con el navegador
+          cerrado del todo, no es un fallo de la app — es que el sistema operativo o el navegador
+          están impidiendo que reciba avisos en segundo plano. Revisa:
         </p>
+        <ul className="text-xs text-slate-600 mt-1.5 space-y-0.5 list-disc list-inside">
+          <li>
+            <span className="text-slate-500">Escritorio (Chrome/Edge):</span> en
+            {' '}<code className="text-slate-500">chrome://settings/system</code> (o el equivalente en Edge),
+            activa "Seguir ejecutando aplicaciones en segundo plano al cerrar el navegador".
+          </li>
+          <li>
+            <span className="text-slate-500">Android:</span> en Ajustes del sistema → Aplicaciones → Chrome,
+            desactiva la optimización/ahorro de batería para Chrome y comprueba que las notificaciones
+            del propio Chrome (no solo del sitio web) están permitidas a nivel de sistema.
+          </li>
+          <li>
+            <span className="text-slate-500">iPhone:</span> Safari solo permite notificaciones si esta web
+            está añadida a la pantalla de inicio (Compartir → Añadir a pantalla de inicio) — desde una
+            pestaña normal no funcionan en absoluto, es una limitación de Apple.
+          </li>
+        </ul>
       </div>
 
       {/* ── Cambiar de sala ───────────────────────────────────────────────── */}

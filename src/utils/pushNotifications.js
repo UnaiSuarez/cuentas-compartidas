@@ -40,19 +40,32 @@ async function postExpo(messages) {
   }
 }
 
+// Antes esta función no miraba la respuesta del servidor en absoluto — un
+// envío que fallaba en /api/send-push (VAPID mal puesta, suscripción caducada,
+// error de red) quedaba completamente en silencio, indistinguible de un envío
+// que sí llegó. Ahora devuelve el resultado real para poder diagnosticarlo
+// (ver notifyTestPush / botón de prueba en Ajustes).
 async function postWebPush(subscriptions, title, body, data) {
-  if (!subscriptions.length) return
+  if (!subscriptions.length) return { ok: false, reason: 'no-subscription' }
   try {
     // El endpoint exige un ID token de Firebase Auth — sin sesión, no hay envío.
     const idToken = await auth.currentUser?.getIdToken()
-    if (!idToken) return
-    await fetch('/api/send-push', {
+    if (!idToken) return { ok: false, reason: 'no-auth' }
+    const res    = await fetch('/api/send-push', {
       method:  'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
       body:    JSON.stringify({ subscriptions, title, body, data }),
     })
+    const result = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      console.warn('[push:web] servidor respondió', res.status, result)
+      return { ok: false, reason: 'server-error', status: res.status, ...result }
+    }
+    if (result.failed > 0) console.warn('[push:web] envío con fallos', result.details)
+    return { ok: (result.sent ?? 0) > 0, reason: result.sent ? null : 'zero-sent', ...result }
   } catch (e) {
     console.warn('[push:web]', e.message)
+    return { ok: false, reason: 'network-error', message: e.message }
   }
 }
 
@@ -74,16 +87,17 @@ function subscriptionsOf(members, excludeId = null) {
 async function dispatch(members, { title, body, data, excludeId = null }) {
   const tokens = tokensOf(members, excludeId)
   const subs   = subscriptionsOf(members, excludeId)
-  await Promise.all([
+  const [, webPush] = await Promise.all([
     tokens.length ? postExpo(tokens.map(to => ({ to, title, body, sound: 'default', data }))) : null,
     postWebPush(subs, title, body, data),
   ])
+  return { webPush, subscriptionCount: subs.length }
 }
 
 /** Envía a un único miembro por los dos canales. */
 async function dispatchTo(member, { title, body, data }) {
-  if (!member) return
-  await dispatch([member], { title, body, data })
+  if (!member) return { webPush: { ok: false, reason: 'no-member' }, subscriptionCount: 0 }
+  return dispatch([member], { title, body, data })
 }
 
 // ─── Nuevo mensaje de chat ────────────────────────────────────────────────────
@@ -212,7 +226,7 @@ export async function notifyCleaningUnassigned(zoneLabel, dateLabel, groupMember
 // llega a quien la pide, precisamente para poder comprobarlo sin depender
 // de que otra persona del grupo tenga la app abierta.
 export async function notifyTestPush(member) {
-  await dispatchTo(member, {
+  return dispatchTo(member, {
     title: '🔔 Notificación de prueba',
     body:  'Si ves esto (con la app cerrada), Web Push funciona correctamente.',
     data:  { screen: 'ajustes' },
