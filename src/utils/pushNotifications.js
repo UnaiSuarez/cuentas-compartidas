@@ -206,3 +206,15 @@ export async function notifyCleaningUnassigned(zoneLabel, dateLabel, groupMember
     data:  { screen: 'limpieza' },
   })
 }
+
+// ─── Notificación de prueba (a uno mismo, para verificar toda la cadena) ─────
+// dispatchTo no excluye a nadie — a diferencia del resto de avisos, esta SÍ
+// llega a quien la pide, precisamente para poder comprobarlo sin depender
+// de que otra persona del grupo tenga la app abierta.
+export async function notifyTestPush(member) {
+  await dispatchTo(member, {
+    title: '🔔 Notificación de prueba',
+    body:  'Si ves esto (con la app cerrada), Web Push funciona correctamente.',
+    data:  { screen: 'ajustes' },
+  })
+}

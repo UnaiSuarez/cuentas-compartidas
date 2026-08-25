@@ -2,13 +2,14 @@ import { useState }      from 'react'
 import { motion }        from 'framer-motion'
 import {
   Copy, Check, Moon, Sun, Users, Tag, User,
-  Crown, LogOut, Trash2, Plus, X, Save, ChevronRight,
+  Crown, LogOut, Trash2, Plus, X, Save, ChevronRight, Bell,
 } from 'lucide-react'
 import { useApp }        from '../../context/AppContext'
 import { useAuth }       from '../../hooks/useAuth'
 import { useSettlement } from '../../hooks/useSettlement'
 import { formatCurrency } from '../../utils/formatters'
 import { getAvatarByKey, AVATARS, AVATAR_COLORS } from '../../assets/avatars'
+import { notifyTestPush } from '../../utils/pushNotifications'
 
 export default function SettingsPage() {
   const {
@@ -38,6 +39,8 @@ export default function SettingsPage() {
   const [leaveError,    setLeaveError]    = useState(null)
   const [removingId,    setRemovingId]    = useState(null)
   const [removeBlocked, setRemoveBlocked] = useState(null) // { targetId, name, balance } | null
+
+  const [testPushState, setTestPushState] = useState('idle') // 'idle' | 'sending' | 'sent'
 
   const uid = userProfile?.id
 
@@ -141,6 +144,17 @@ export default function SettingsPage() {
     if (!newGroupName.trim()) return
     await updateGroupName(newGroupName.trim())
     setEditingGroupName(false)
+  }
+
+  async function sendTestPush() {
+    setTestPushState('sending')
+    try {
+      await notifyTestPush(userProfile)
+      setTestPushState('sent')
+      setTimeout(() => setTestPushState('idle'), 3000)
+    } catch {
+      setTestPushState('idle')
+    }
   }
 
   const MyAvatar = getAvatarByKey(userProfile?.avatar)
@@ -412,6 +426,30 @@ export default function SettingsPage() {
           {darkMode ? <Moon size={18}/> : <Sun size={18}/>}
           <span className="text-sm">{darkMode ? 'Modo Oscuro (activo)' : 'Modo Claro (activo)'}</span>
         </button>
+      </div>
+
+      {/* ── Notificaciones ────────────────────────────────────────────────── */}
+      <div className="glass rounded-2xl p-5">
+        <p className="text-slate-400 text-xs uppercase tracking-wider mb-4">Notificaciones</p>
+        <button
+          onClick={sendTestPush}
+          disabled={testPushState === 'sending'}
+          className={`flex items-center gap-3 w-full px-4 py-3 rounded-xl transition-all text-sm
+                     ${testPushState === 'sent'
+                       ? 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/30'
+                       : 'bg-slate-800/60 text-slate-300 hover:text-white hover:bg-slate-700'}
+                     disabled:opacity-60`}
+        >
+          {testPushState === 'sent' ? <Check size={18}/> : <Bell size={18}/>}
+          <span>
+            {testPushState === 'sending' ? 'Enviando…'
+              : testPushState === 'sent' ? 'Enviada — revisa tu dispositivo'
+              : 'Enviar notificación de prueba'}
+          </span>
+        </button>
+        <p className="text-xs text-slate-600 mt-2">
+          Te la manda a ti mismo. Cierra del todo el navegador antes de pulsar para comprobar que llega igualmente.
+        </p>
       </div>
 
       {/* ── Cambiar de sala ───────────────────────────────────────────────── */}
