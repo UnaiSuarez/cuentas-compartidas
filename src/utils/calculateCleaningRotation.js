@@ -49,13 +49,15 @@ export function taskKeyOf(date, slotId) {
   return `${date}_${slotId}`
 }
 
+// Zonas comunes de un piso compartido — las habitaciones quedan fuera a
+// propósito, son espacio privado de cada persona, no parte del reparto de
+// limpieza compartida.
 export function defaultCleaningZones() {
   const zones = [
-    { id: 'kitchen',  label: 'Cocina',        icon: '🍳' },
-    { id: 'bathroom', label: 'Baño',          icon: '🚿' },
-    { id: 'living',   label: 'Salón',          icon: '🛋️' },
-    { id: 'trash',    label: 'Basura',        icon: '🗑️' },
-    { id: 'rooms',    label: 'Habitaciones',  icon: '🛏️' },
+    { id: 'kitchen',  label: 'Cocina',   icon: '🍳' },
+    { id: 'bathroom', label: 'Baño',     icon: '🚿' },
+    { id: 'living',   label: 'Salón',    icon: '🛋️' },
+    { id: 'hallway',  label: 'Pasillo',  icon: '🚪' },
   ]
   return zones.map(zone => ({ ...zone, checklist: checklistForZone(zone) }))
 }

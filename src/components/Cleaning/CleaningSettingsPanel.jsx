@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react'
-import { Plus, X, Save, ArrowUp, ArrowDown, ChevronDown, ChevronUp } from 'lucide-react'
+import { Plus, X, Save, ArrowUp, ArrowDown, ChevronDown, ChevronUp, RotateCcw } from 'lucide-react'
 import { getAvatarByKey } from '../../assets/avatars'
-import { todayStr } from '../../utils/calculateCleaningRotation'
+import { todayStr, defaultCleaningZones } from '../../utils/calculateCleaningRotation'
 import { checklistForZone } from '../../utils/cleaningChecklists'
 
 const WEEKDAYS = [
@@ -66,6 +66,22 @@ export default function CleaningSettingsPanel({ settings, members, onSave, onClo
       if (idx !== zi || z.checklist.length <= 1) return z
       return { ...z, checklist: z.checklist.filter((_, i) => i !== ii) }
     }))
+  }
+  // Trae el checklist recomendado por defecto para esta zona (por su id o su
+  // nombre) descartando el actual — útil para zonas configuradas antes de
+  // que existiera esta librería, o simplemente para volver al punto de partida.
+  function resetChecklistToDefault(zi) {
+    if (!confirm('¿Sustituir el checklist actual de esta zona por el recomendado? Se perderán los cambios propios en esta zona.')) return
+    setZones(prev => prev.map((z, idx) => idx !== zi ? z : {
+      ...z, checklist: checklistForZone({ id: z.id, label: z.label }).map(item => ({ ...item })),
+    }))
+  }
+  // Sustituye TODAS las zonas por las recomendadas para piso compartido
+  // (Cocina, Baño, Salón, Pasillo) — para no tener que quitar/añadir/renombrar
+  // zona a zona a mano.
+  function resetZonesToRecommended() {
+    if (!confirm('¿Sustituir todas las zonas actuales por las recomendadas para piso compartido (Cocina, Baño, Salón, Pasillo)? Se perderán las zonas y checklists actuales.')) return
+    setZones(defaultCleaningZones().map(z => ({ ...z, checklist: z.checklist.map(item => ({ ...item })) })))
   }
   function moveMember(i, dir) {
     const next = [...displayOrder]
@@ -170,7 +186,13 @@ export default function CleaningSettingsPanel({ settings, members, onSave, onClo
 
       {/* Zonas y su checklist de tareas — siempre visibles, ya no solo en modo "task" */}
       <div>
-        <label className="text-xs text-slate-400 mb-1.5 block">Zonas y tareas de limpieza</label>
+        <div className="flex items-center justify-between mb-1.5">
+          <label className="text-xs text-slate-400 block">Zonas y tareas de limpieza</label>
+          <button onClick={resetZonesToRecommended} title="Sustituir todas las zonas por las recomendadas para piso compartido"
+            className="flex items-center gap-1 text-[11px] text-slate-500 hover:text-blue-400 transition-all">
+            <RotateCcw size={11}/> Recomendadas para piso compartido
+          </button>
+        </div>
         <div className="space-y-2">
           {zones.map((z, i) => {
             const open = !!expandedZones[z.id]
@@ -192,14 +214,19 @@ export default function CleaningSettingsPanel({ settings, members, onSave, onClo
                 </div>
                 {open && (
                   <div className="px-2 pb-2 space-y-1.5">
+                    <button onClick={() => resetChecklistToDefault(i)}
+                      className="w-full py-1.5 rounded-lg border border-slate-700 text-slate-400
+                                 hover:border-blue-500/40 hover:text-blue-400 text-xs flex items-center justify-center gap-1.5 transition-all">
+                      <RotateCcw size={12}/> Usar checklist recomendado para "{z.label}"
+                    </button>
                     {z.checklist.map((item, ii) => (
                       <div key={item.id} className="flex items-center gap-1.5">
                         <div className="flex-1 space-y-1">
                           <input type="text" value={item.label} onChange={e => updateChecklistItem(i, ii, 'label', e.target.value)}
-                            maxLength={40} placeholder="Tarea (ej. Limpiar el fregadero)"
+                            maxLength={48} placeholder="Tarea (ej. Limpiar el fregadero)"
                             className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500/40"/>
                           <input type="text" value={item.tip || ''} onChange={e => updateChecklistItem(i, ii, 'tip', e.target.value)}
-                            maxLength={120} placeholder="Consejo (opcional)"
+                            maxLength={220} placeholder="Consejo: cómo hacerlo y cuándo se considera hecho (opcional)"
                             className="w-full bg-slate-900/60 border border-slate-700/60 rounded-lg px-2 py-1.5 text-xs text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500/40"/>
                         </div>
                         <button onClick={() => removeChecklistItem(i, ii)} disabled={z.checklist.length <= 1}
