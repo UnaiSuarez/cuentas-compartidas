@@ -1,7 +1,8 @@
 import { useState, useMemo } from 'react'
-import { Plus, X, Save, ArrowUp, ArrowDown } from 'lucide-react'
+import { Plus, X, Save, ArrowUp, ArrowDown, ChevronDown, ChevronUp } from 'lucide-react'
 import { getAvatarByKey } from '../../assets/avatars'
 import { todayStr } from '../../utils/calculateCleaningRotation'
+import { checklistForZone } from '../../utils/cleaningChecklists'
 
 const WEEKDAYS = [
   { iso: 1, label: 'L' }, { iso: 2, label: 'M' }, { iso: 3, label: 'X' },
@@ -11,7 +12,10 @@ const WEEKDAYS = [
 export default function CleaningSettingsPanel({ settings, members, onSave, onClose }) {
   const [mode,        setMode]        = useState(settings.mode)
   const [granularity, setGranularity] = useState(settings.granularity)
-  const [zones,        setZones]        = useState(settings.zones.map(z => ({ ...z })))
+  const [zones,        setZones]        = useState(settings.zones.map(z => ({
+    ...z, checklist: (z.checklist?.length ? z.checklist : checklistForZone(z)).map(item => ({ ...item })),
+  })))
+  const [expandedZones, setExpandedZones] = useState({})
   const [activeDays,   setActiveDays]   = useState(settings.activeDays || [])
   const [rotationOrder, setRotationOrder] = useState(
     settings.rotationOrder?.length ? [...settings.rotationOrder] : members.map(m => m.id)
@@ -37,11 +41,31 @@ export default function CleaningSettingsPanel({ settings, members, onSave, onClo
     setZones(prev => prev.map((z, idx) => idx === i ? { ...z, [field]: value } : z))
   }
   function addZone() {
-    setZones(prev => [...prev, { id: `zone_${Date.now()}`, label: 'Nueva zona', icon: '🧹' }])
+    const zone = { id: `zone_${Date.now()}`, label: 'Nueva zona', icon: '🧹' }
+    setZones(prev => [...prev, { ...zone, checklist: checklistForZone(zone).map(item => ({ ...item })) }])
   }
   function removeZone(i) {
     if (zones.length <= 1) return
     setZones(prev => prev.filter((_, idx) => idx !== i))
+  }
+  function toggleZoneExpanded(id) {
+    setExpandedZones(prev => ({ ...prev, [id]: !prev[id] }))
+  }
+  function updateChecklistItem(zi, ii, field, value) {
+    setZones(prev => prev.map((z, idx) => idx !== zi ? z : {
+      ...z, checklist: z.checklist.map((item, i) => i !== ii ? item : { ...item, [field]: value }),
+    }))
+  }
+  function addChecklistItem(zi) {
+    setZones(prev => prev.map((z, idx) => idx !== zi ? z : {
+      ...z, checklist: [...z.checklist, { id: `item_${Date.now()}`, label: 'Nuevo paso', tip: '' }],
+    }))
+  }
+  function removeChecklistItem(zi, ii) {
+    setZones(prev => prev.map((z, idx) => {
+      if (idx !== zi || z.checklist.length <= 1) return z
+      return { ...z, checklist: z.checklist.filter((_, i) => i !== ii) }
+    }))
   }
   function moveMember(i, dir) {
     const next = [...displayOrder]
@@ -120,48 +144,87 @@ export default function CleaningSettingsPanel({ settings, members, onSave, onClo
         )}
       </div>
 
-      {/* Granularidad */}
+      {/* Granularidad: ya no decide si hay zonas separadas (siempre las hay),
+          solo quién limpia cada una */}
       <div>
-        <label className="text-xs text-slate-400 mb-1.5 block">¿Cómo se reparte cada día?</label>
+        <label className="text-xs text-slate-400 mb-1.5 block">¿Rotan las zonas juntas o por separado?</label>
         <div className="flex gap-2">
           <button onClick={() => setGranularity('day')}
             className={`flex-1 py-2 rounded-lg text-sm font-medium transition-all
                        ${granularity === 'day' ? 'bg-blue-600/30 text-blue-300 border border-blue-500/50' : 'bg-slate-800/60 text-slate-400 border border-slate-700/40'}`}>
-            Una persona para todo
+            Una persona limpia todas las zonas
           </button>
           <button onClick={() => setGranularity('task')}
             className={`flex-1 py-2 rounded-lg text-sm font-medium transition-all
                        ${granularity === 'task' ? 'bg-blue-600/30 text-blue-300 border border-blue-500/50' : 'bg-slate-800/60 text-slate-400 border border-slate-700/40'}`}>
-            Una persona por tarea
+            Cada zona rota por separado
+          </button>
+        </div>
+        {granularity === 'day' && (
+          <p className="text-xs text-slate-600 mt-1.5">
+            La misma persona es responsable de todas las zonas ese día, pero cada zona se marca "hecha" por
+            separado — con margen de gracia se puede ir limpiando una zona cada día.
+          </p>
+        )}
+      </div>
+
+      {/* Zonas y su checklist de tareas — siempre visibles, ya no solo en modo "task" */}
+      <div>
+        <label className="text-xs text-slate-400 mb-1.5 block">Zonas y tareas de limpieza</label>
+        <div className="space-y-2">
+          {zones.map((z, i) => {
+            const open = !!expandedZones[z.id]
+            return (
+              <div key={z.id} className="rounded-lg bg-slate-800/40 border border-slate-700/40">
+                <div className="flex items-center gap-2 p-2">
+                  <input type="text" value={z.icon} onChange={e => updateZone(i, 'icon', e.target.value)}
+                    maxLength={4} className="w-12 bg-slate-800 border border-slate-700 rounded-lg px-2 py-2 text-center text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500/40"/>
+                  <input type="text" value={z.label} onChange={e => updateZone(i, 'label', e.target.value)}
+                    maxLength={24} className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500/40"/>
+                  <button onClick={() => toggleZoneExpanded(z.id)} title="Ver/editar checklist"
+                    className="p-2 text-slate-400 hover:text-blue-400 hover:bg-slate-700 rounded-lg transition-all">
+                    {open ? <ChevronUp size={14}/> : <ChevronDown size={14}/>}
+                  </button>
+                  <button onClick={() => removeZone(i)} disabled={zones.length <= 1}
+                    className="p-2 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-all disabled:opacity-30">
+                    <X size={14}/>
+                  </button>
+                </div>
+                {open && (
+                  <div className="px-2 pb-2 space-y-1.5">
+                    {z.checklist.map((item, ii) => (
+                      <div key={item.id} className="flex items-center gap-1.5">
+                        <div className="flex-1 space-y-1">
+                          <input type="text" value={item.label} onChange={e => updateChecklistItem(i, ii, 'label', e.target.value)}
+                            maxLength={40} placeholder="Tarea (ej. Limpiar el fregadero)"
+                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500/40"/>
+                          <input type="text" value={item.tip || ''} onChange={e => updateChecklistItem(i, ii, 'tip', e.target.value)}
+                            maxLength={120} placeholder="Consejo (opcional)"
+                            className="w-full bg-slate-900/60 border border-slate-700/60 rounded-lg px-2 py-1.5 text-xs text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500/40"/>
+                        </div>
+                        <button onClick={() => removeChecklistItem(i, ii)} disabled={z.checklist.length <= 1}
+                          className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-all disabled:opacity-30 self-start">
+                          <X size={13}/>
+                        </button>
+                      </div>
+                    ))}
+                    <button onClick={() => addChecklistItem(i)}
+                      className="w-full py-1.5 rounded-lg border border-dashed border-slate-600 text-slate-400
+                                 hover:border-blue-500/40 hover:text-blue-400 text-xs flex items-center justify-center gap-1.5 transition-all">
+                      <Plus size={12}/> Añadir paso
+                    </button>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          <button onClick={addZone}
+            className="w-full py-2 rounded-lg border border-dashed border-slate-600 text-slate-400
+                       hover:border-blue-500/40 hover:text-blue-400 text-sm flex items-center justify-center gap-1.5 transition-all">
+            <Plus size={14}/> Añadir zona
           </button>
         </div>
       </div>
-
-      {/* Zonas / tareas (solo relevante si granularity=task) */}
-      {granularity === 'task' && (
-        <div>
-          <label className="text-xs text-slate-400 mb-1.5 block">Tareas a repartir</label>
-          <div className="space-y-2">
-            {zones.map((z, i) => (
-              <div key={z.id} className="flex items-center gap-2">
-                <input type="text" value={z.icon} onChange={e => updateZone(i, 'icon', e.target.value)}
-                  maxLength={4} className="w-12 bg-slate-800 border border-slate-700 rounded-lg px-2 py-2 text-center text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500/40"/>
-                <input type="text" value={z.label} onChange={e => updateZone(i, 'label', e.target.value)}
-                  maxLength={24} className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500/40"/>
-                <button onClick={() => removeZone(i)} disabled={zones.length <= 1}
-                  className="p-2 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-all disabled:opacity-30">
-                  <X size={14}/>
-                </button>
-              </div>
-            ))}
-            <button onClick={addZone}
-              className="w-full py-2 rounded-lg border border-dashed border-slate-600 text-slate-400
-                         hover:border-blue-500/40 hover:text-blue-400 text-sm flex items-center justify-center gap-1.5 transition-all">
-              <Plus size={14}/> Añadir tarea
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Orden de rotación (modo auto) */}
       {mode === 'auto' && (

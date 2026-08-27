@@ -8,6 +8,14 @@
  *   - `startDate` se fija automáticamente la primera vez que se guardan los
  *     ajustes: la rotación cuenta ocurrencias de días activos desde ahí, nunca
  *     desde antes de que el grupo lo configurara.
+ *   - Cada día activo genera siempre un slot por zona configurada
+ *     (`cleaningSettings.zones`) — `granularity` ya NO decide si las zonas
+ *     existen como unidades separadas (siempre lo son), solo decide quién
+ *     las limpia: 'day' → la misma persona rota para todas las zonas de ese
+ *     día; 'task' → cada zona rota de forma independiente (una persona
+ *     distinta por zona). Esto permite, incluso en modo 'day', limpiar una
+ *     zona un día y otra al siguiente dentro del margen de gracia, cada una
+ *     registrada en su fecha real.
  *   - En modo 'auto' el asignado de un slot (día+zona) se calcula de forma
  *     determinista (rotación por nº de ocurrencia desde startDate) — NO
  *     requiere guardar nada en Firestore mientras esté pendiente.
@@ -20,10 +28,14 @@
  * Doc de /groups/{groupId}/cleaningTasks/{date_slotId}:
  *   date, slotId, zoneId, zoneLabel, assignedTo, status ('pending'|'done'|'missed'),
  *   source ('auto'|'signup'|'recurring'|'admin'|'historical'), doneBy?, doneAt?, createdAt,
- *   justification?: { reason, submittedBy, approvals, deadline }
+ *   justification?: { reason, submittedBy, approvals, deadline },
+ *   checklist?: { [itemId]: { checked, checkedBy?, checkedAt? } } — progreso de la
+ *     zona; al completarse todos los ítems del checklist de la zona, se marca
+ *     'done' sola (ver useCleaning.toggleChecklistItem).
  */
 
 import { addDays, format } from 'date-fns'
+import { checklistForZone } from './cleaningChecklists.js'
 
 export function dateStr(d) {
   return format(d, 'yyyy-MM-dd')
@@ -38,13 +50,14 @@ export function taskKeyOf(date, slotId) {
 }
 
 export function defaultCleaningZones() {
-  return [
+  const zones = [
     { id: 'kitchen',  label: 'Cocina',        icon: '🍳' },
     { id: 'bathroom', label: 'Baño',          icon: '🚿' },
     { id: 'living',   label: 'Salón',          icon: '🛋️' },
     { id: 'trash',    label: 'Basura',        icon: '🗑️' },
     { id: 'rooms',    label: 'Habitaciones',  icon: '🛏️' },
   ]
+  return zones.map(zone => ({ ...zone, checklist: checklistForZone(zone) }))
 }
 
 export function defaultCleaningSettings() {
@@ -118,16 +131,22 @@ export function occurrenceIndex(dateKey, settings) {
   return count
 }
 
-/** Slots de un día según la granularidad configurada; [] si ese día no toca limpiar. */
+/**
+ * Slots de un día: siempre uno por zona configurada, [] si ese día no toca
+ * limpiar. `granularity` ya no decide si hay zonas separadas (las hay
+ * siempre) — solo decide, en `autoAssignee`, si las rota la misma persona
+ * ('day') o una distinta por zona ('task'). Cada slot lleva su `checklist`
+ * resuelto (el propio de la zona, o uno por defecto vía `checklistForZone`).
+ */
 export function slotsForDate(dateKey, settings) {
   const dateObj = new Date(`${dateKey}T00:00:00`)
   if (!settings.startDate || dateObj < new Date(`${settings.startDate}T00:00:00`)) return []
   if (!isActiveDay(dateObj, settings.activeDays)) return []
 
-  if (settings.granularity === 'task') {
-    return (settings.zones || []).map(z => ({ slotId: z.id, zoneId: z.id, zoneLabel: z.label, zoneIcon: z.icon }))
-  }
-  return [{ slotId: 'day', zoneId: null, zoneLabel: 'Limpieza general', zoneIcon: '🧹' }]
+  return (settings.zones || []).map(z => ({
+    slotId: z.id, zoneId: z.id, zoneLabel: z.label, zoneIcon: z.icon,
+    checklist: checklistForZone(z),
+  }))
 }
 
 /** uid asignado por rotación determinista (modo automático, sin estado guardado). */

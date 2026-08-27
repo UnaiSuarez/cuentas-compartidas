@@ -2,12 +2,17 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Cuenta de servicio de solo lectura para api/daily-reminders.js (cron
-    // externo de recordatorios de limpieza) — en vez de una Firebase Admin
-    // service account con acceso total, es un uid fijo de una cuenta de
-    // Firebase Auth dedicada (sin persona detrás, sin contraseña conocida
-    // salvo por el propio servidor) a la que se le da lectura acotada solo
-    // a lo que ese cron necesita mirar. Nunca puede escribir nada.
+    // Cuenta de servicio para api/daily-reminders.js (cron externo de
+    // recordatorios de limpieza) — en vez de una Firebase Admin service
+    // account con acceso total, es un uid fijo de una cuenta de Firebase
+    // Auth dedicada (sin persona detrás, sin contraseña conocida salvo por
+    // el propio servidor) a la que se le da acceso acotado solo a lo que
+    // ese cron necesita: lectura de perfiles/tareas/multas, y ESCRITURA muy
+    // estrecha (marcar una tarea 'missed', crear la multa correspondiente,
+    // publicar el aviso de sistema en el chat) — nunca nada más amplio; cada
+    // regla de escritura de abajo exige exactamente la forma que ya produce
+    // el cliente en el mismo flujo (ver useCleaning.js: handleMissed/
+    // applyMissedPenalty), no un permiso de escritura genérico.
     function isServiceAccount() {
       return request.auth != null && request.auth.uid == 'v7xXR2bXCfTvEZyTabvIM4WrgPn1';
     }
@@ -100,6 +105,16 @@ service cloud.firestore {
       }
 
       match /messages/{msgId} {
+        // El cron puede publicar el mismo aviso de sistema que ya publica el
+        // cliente al detectar un fallo (sendSystemMessage en useChat.js) —
+        // remitente fijo a "system"/"Sistema", no puede suplantar a nadie ni
+        // mandar nada que no sea ese tipo de mensaje.
+        allow create: if isServiceAccount()
+          && request.resource.data.type == 'system'
+          && request.resource.data.sender == 'system'
+          && request.resource.data.senderName == 'Sistema'
+          && request.resource.data.keys().hasOnly(['type', 'text', 'sender', 'senderName', 'readBy', 'createdAt']);
+
         allow read, write: if request.auth != null
           && request.auth.uid in
              get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
@@ -112,12 +127,38 @@ service cloud.firestore {
       }
 
       match /cleaningTasks/{taskId} {
-        // La cuenta de servicio del cron también puede leer (nunca escribir)
-        // — necesita ver el estado de hoy/mañana para saber a quién avisar.
+        // La cuenta de servicio del cron también puede leer — necesita ver
+        // el estado de las tareas para saber a quién avisar y detectar fallos.
         allow read: if isServiceAccount()
           || (request.auth != null
               && request.auth.uid in
                  get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds);
+
+        // El cron puede crear directamente como 'missed' una tarea que nunca
+        // tuvo documento (estaba pendiente solo por rotación automática) —
+        // mismos campos exactos que ya escribe handleMissed() en el cliente.
+        allow create: if isServiceAccount()
+          && request.resource.data.status == 'missed'
+          && request.resource.data.assignedTo is string
+          && request.resource.data.keys().hasOnly(
+               ['date', 'slotId', 'zoneId', 'zoneLabel', 'assignedTo', 'status', 'source', 'missedAt', 'createdAt', 'fineId']);
+
+        // El cron puede pasar una tarea pendiente (o con justificante
+        // caducado) a 'missed' — no puede cambiar quién está asignado ni
+        // tocar ningún otro campo ya guardado (checklist, justification,
+        // doneAt, etc. quedan intactos).
+        allow update: if isServiceAccount()
+          && resource.data.status in ['pending', 'justification_pending']
+          && request.resource.data.status == 'missed'
+          && request.resource.data.assignedTo == resource.data.assignedTo
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'missedAt', 'fineId']);
+
+        // Segunda escritura de applyMissedPenalty(): enlazar el id de la
+        // multa ya creada, sobre una tarea que el propio cron acaba de marcar.
+        allow update: if isServiceAccount()
+          && resource.data.status == 'missed'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fineId']);
+
         allow write: if request.auth != null
           && request.auth.uid in
              get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
@@ -130,7 +171,26 @@ service cloud.firestore {
       }
 
       match /fines/{fineId} {
-        allow read, write: if request.auth != null
+        // Lectura: el cron necesita comprobar si ya existe una multa activa
+        // para una tarea antes de crear una duplicada.
+        allow read: if isServiceAccount()
+          || (request.auth != null
+              && request.auth.uid in
+                 get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds);
+
+        // Crear una multa nueva por un fallo recién detectado — misma forma
+        // exacta que ya escribe applyMissedPenalty() en el cliente. Sin
+        // "update" para el cron: nunca necesita modificar una multa ya
+        // existente (si ya existía, la tarea ya estaba 'missed' y no se
+        // reprocesa).
+        allow create: if isServiceAccount()
+          && request.resource.data.status == 'active'
+          && request.resource.data.memberId is string
+          && request.resource.data.amount is number
+          && request.resource.data.keys().hasOnly(
+               ['memberId', 'memberName', 'amount', 'zoneLabel', 'date', 'taskKey', 'status', 'createdAt']);
+
+        allow write: if request.auth != null
           && request.auth.uid in
              get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
       }

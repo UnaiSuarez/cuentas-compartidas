@@ -23,7 +23,7 @@ const STATUS_LABEL = {
   excused: { text: '✓ Justificado', cls: 'text-blue-400' },
 }
 
-function SlotCard({ slot, members, isAdmin, myUid, mode, onDone, onClaim, onClaimRecurring, onJustify, onVoteJustification, onAssign, onUnassign, onUndo, onDispute, submitting }) {
+function SlotCard({ slot, members, isAdmin, myUid, mode, onDone, onToggleChecklistItem, onClaim, onClaimRecurring, onJustify, onVoteJustification, onAssign, onUnassign, onUndo, onDispute, submitting }) {
   const [assigning, setAssigning] = useState(false)
   const member = members.find(m => m.id === slot.assignedTo)
   const Av = member ? getAvatarByKey(member.avatar) : null
@@ -35,11 +35,16 @@ function SlotCard({ slot, members, isAdmin, myUid, mode, onDone, onClaim, onClai
   const pendingReviewers = requiredVoterIds.filter(uid => !approvedVoterIds.includes(uid)).map(uid => members.find(member => member.id === uid)?.name || 'Alguien')
   const canVoteJustification = slot.status === 'justification_pending' && requiredVoterIds.includes(myUid) && !approvedVoterIds.includes(myUid) && !justification?.rejections?.[myUid]
 
+  const hasChecklist = slot.checklist?.length > 0
+  const checkedCount = hasChecklist ? slot.checklist.filter(item => slot.task?.checklist?.[item.id]?.checked).length : 0
+  const canToggleChecklist = slot.status === 'pending' && slot.assignedTo && (isMine || isAdmin)
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
-      className="flex items-center gap-3 p-4 rounded-xl bg-slate-800/40"
+      className="flex flex-col gap-2 p-4 rounded-xl bg-slate-800/40"
     >
+    <div className="flex items-center gap-3">
       <span className="text-2xl shrink-0">{slot.zoneIcon}</span>
       <div className="flex-1 min-w-0">
         <p className="text-white text-sm font-medium truncate">{slot.zoneLabel}</p>
@@ -76,13 +81,19 @@ function SlotCard({ slot, members, isAdmin, myUid, mode, onDone, onClaim, onClai
           </button>
         )}
 
-        {slot.status === 'pending' && slot.assignedTo && (isMine || isAdmin) && (
+        {slot.status === 'pending' && slot.assignedTo && (isMine || isAdmin) && !hasChecklist && (
           <button onClick={() => onDone(slot)} disabled={submitting}
             title={!isMine ? 'Marcar como hecho en nombre de esta persona' : undefined}
             className="flex items-center gap-1 text-xs bg-emerald-600/20 text-emerald-400 border border-emerald-500/30
                        px-3 py-1.5 rounded-lg hover:bg-emerald-600/30 transition-all disabled:opacity-50">
             <Check size={13}/> Hecho
           </button>
+        )}
+
+        {canToggleChecklist && hasChecklist && (
+          <span className="text-xs text-slate-500 shrink-0">
+            Faltan {slot.checklist.length - checkedCount} de {slot.checklist.length}
+          </span>
         )}
 
         {slot.status === 'pending' && mode === 'manual' && !slot.assignedTo && (
@@ -150,6 +161,31 @@ function SlotCard({ slot, members, isAdmin, myUid, mode, onDone, onClaim, onClai
           </div>
         )}
       </div>
+    </div>
+
+      {/* Checklist de la zona: hasta que no estén todos los pasos marcados no se puede dar por limpia.
+          Solo se muestra mientras está pendiente — al completarse pasa a 'done' sola. */}
+      {slot.status === 'pending' && hasChecklist && (
+        <div className="pl-9 space-y-1.5">
+          {slot.checklist.map(item => {
+            const checked = !!slot.task?.checklist?.[item.id]?.checked
+            return (
+              <label key={item.id}
+                className={`flex items-start gap-2 text-xs ${canToggleChecklist ? 'cursor-pointer text-slate-300' : 'text-slate-500'}`}>
+                <input
+                  type="checkbox" checked={checked} disabled={submitting || !canToggleChecklist}
+                  onChange={e => onToggleChecklistItem(slot, item.id, e.target.checked)}
+                  className="w-3.5 h-3.5 mt-0.5 rounded accent-emerald-600 shrink-0 disabled:opacity-50"
+                />
+                <span>
+                  <span className={checked ? 'line-through text-slate-500' : ''}>{item.label}</span>
+                  {item.tip && <span className="block text-slate-600">{item.tip}</span>}
+                </span>
+              </label>
+            )
+          })}
+        </div>
+      )}
     </motion.div>
   )
 }
@@ -158,7 +194,7 @@ export default function CleaningPage() {
   const { userProfile, groupMembers, isAdmin, cleaningTasks, cleaningActivity, cleaningSettings, fines } = useApp()
   const {
     tasksByKey, markDone, claimSlot, claimRecurring, addHistoricalCleaning, assignSlot, unassignSlot, undoMissed, disputeMark,
-    submitJustification, voteJustification,
+    submitJustification, voteJustification, toggleChecklistItem,
     runChecks, updateCleaningSettings, submitting,
   } = useCleaning()
 
@@ -267,6 +303,7 @@ export default function CleaningPage() {
                 myUid={userProfile?.id}
                 mode={cleaningSettings.mode}
                 onDone={handleDone}
+                onToggleChecklistItem={toggleChecklistItem}
                 onClaim={claimSlot}
                 onClaimRecurring={setRecurringSlot}
                 onJustify={setJustificationSlot}

@@ -82,9 +82,10 @@ export function JustificationModal({ onSubmit, onClose, submitting }) {
 }
 
 export function HistoricalCleaningModal({ date, settings, members, userProfile, isAdmin, isFuture = false, onSubmit, onClose, submitting }) {
-  const slots = settings.granularity === 'task'
-    ? settings.zones || []
-    : [{ id: 'day', label: 'Limpieza general', icon: '🧹' }]
+  // Ambos modos ('day'/'task') tienen zonas reales desde que cada zona pasó
+  // a ser su propia tarea marcable — ya no hace falta el slot sintético
+  // "Limpieza general".
+  const slots = settings.zones || []
   const [slotId, setSlotId] = useState(slots[0]?.id || 'day')
   const [assignedTo, setAssignedTo] = useState(userProfile?.id || '')
   const [status, setStatus] = useState(isFuture ? 'pending' : 'done')

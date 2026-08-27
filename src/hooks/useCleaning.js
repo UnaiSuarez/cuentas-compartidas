@@ -308,6 +308,60 @@ export function useCleaning() {
     }
   }
 
+  /**
+   * Marca (o desmarca) un ítem del checklist de una zona. Al completarse
+   * todos los ítems, la zona pasa a 'done' sola en la misma transacción —
+   * mismos campos/evento de actividad que markDone(), sin necesidad de un
+   * botón "Hecho" aparte una vez el checklist está completo. runTransaction
+   * evita que dos personas marcando casillas casi a la vez se pisen o que
+   * la detección de "última casilla" falle por una carrera.
+   */
+  async function toggleChecklistItem(slot, itemId, checked) {
+    if (!groupId || !userProfile || !slot.assignedTo) return
+    setSubmitting(true)
+    setError(null)
+    try {
+      const completed = await runTransaction(db, async tx => {
+        const ref = taskRef(slot.taskKey)
+        const snap = await tx.get(ref)
+        const current = snap.exists() ? snap.data() : null
+        if (['done', 'missed', 'justification_pending', 'excused'].includes(current?.status)) {
+          throw new Error('Esta zona ya no está pendiente.')
+        }
+
+        const checklist = { ...(current?.checklist || {}) }
+        checklist[itemId] = checked
+          ? { checked: true, checkedBy: userProfile.id, checkedAt: serverTimestamp() }
+          : { checked: false }
+        const allChecked = (slot.checklist || []).every(item => checklist[item.id]?.checked)
+
+        tx.set(ref, {
+          date: slot.date, slotId: slot.slotId, zoneId: slot.zoneId, zoneLabel: slot.zoneLabel,
+          assignedTo: slot.assignedTo,
+          source: current?.source || 'auto',
+          status: current?.status || 'pending',
+          checklist,
+          ...(current ? {} : { createdAt: serverTimestamp() }),
+          ...(allChecked ? { status: 'done', doneBy: userProfile.id, doneAt: serverTimestamp() } : {}),
+        }, { merge: true })
+
+        return allChecked
+      })
+
+      if (completed) {
+        await recordActivity({
+          ...activityBase(slot), type: 'done', actorId: userProfile.id,
+          actorName: userProfile.name, assignedTo: slot.assignedTo,
+        })
+      }
+    } catch (e) {
+      setError('Error al marcar la tarea: ' + e.message)
+      throw e
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   async function applyMissedPenalty(slot, assignedUid, reason = 'missed') {
     const missedMember = groupMembers.find(m => m.id === assignedUid)
     const label = `${slot.zoneLabel} (${slot.date})`
@@ -570,7 +624,7 @@ export function useCleaning() {
   return {
     tasksByKey,
     markDone, claimSlot, claimRecurring, addHistoricalCleaning, assignSlot, unassignSlot, undoMissed, disputeMark,
-    submitJustification, voteJustification,
+    submitJustification, voteJustification, toggleChecklistItem,
     runChecks,
     updateCleaningSettings,
     submitting, error, setError,
