@@ -23,19 +23,23 @@ service cloud.firestore {
 
     // Códigos de un solo uso para vincular la cuenta con un chat de Telegram
     // (ver utils/telegramLink.js + api/telegram-webhook.js). El propio dueño
-    // crea y lee su código; el "update" que rellena chatId está deliberadamente
-    // abierto sin exigir sesión porque lo hace el webhook de Telegram (que no
-    // tiene ID token de Firebase) — pero muy acotado: solo puede pasar chatId
-    // de null a un número, una sola vez, sin tocar ningún otro campo. No
-    // expone ni concede acceso a nada; el propio cliente dueño del código
-    // copia el vínculo a su perfil real (escritura normal, sí autenticada)
-    // en cuanto lo ve aparecer.
+    // crea y borra su código con sesión normal. El "get" y el "update" que
+    // rellena chatId están deliberadamente abiertos sin exigir sesión porque
+    // los hace el webhook de Telegram (que no tiene ID token de Firebase) —
+    // necesita poder leer el código antes de decidir si vincula o rechaza por
+    // caducado/ya usado, y luego escribirlo. Seguro pese a no exigir sesión:
+    // el código es aleatorio (~128 bits de entropía, imposible de adivinar),
+    // el update solo puede pasar chatId de null a un número una sola vez sin
+    // tocar ningún otro campo, y el documento no contiene nada más sensible
+    // que esa pareja uid↔chatId. El propio cliente dueño del código copia el
+    // vínculo a su perfil real (escritura normal, sí autenticada) en cuanto
+    // lo ve aparecer.
     match /linkCodes/{code} {
       allow create: if request.auth != null
                    && request.auth.uid == request.resource.data.uid
                    && request.resource.data.chatId == null;
 
-      allow get: if request.auth != null && request.auth.uid == resource.data.uid;
+      allow get: if true;
 
       allow update: if resource.data.chatId == null
                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['chatId', 'linkedAt'])
