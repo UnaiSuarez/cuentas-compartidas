@@ -23,10 +23,13 @@ const fmtDate = d => format(d instanceof Date ? d : new Date(d), 'dd/MM/yyyy', {
 /**
  * Exporta transacciones + resumen a un archivo Excel (.xlsx).
  *
- * @param {Array}  txData       - Transacciones normalizadas
- * @param {Array}  members      - Miembros del grupo (para resumen de saldos)
+ * @param {Array}  txData       - Transacciones normalizadas (pueden venir filtradas por fecha/tipo)
+ * @param {Array}  members      - Miembros del grupo, para el resumen de saldos
+ * @param {Object} balances     - {uid: saldo} — saldo real de calculateSettlement.js sobre TODO
+ *                                 el histórico (no solo lo filtrado), para que coincida siempre
+ *                                 con lo que muestra la propia app
  */
-export function exportToExcel(txData, members) {
+export function exportToExcel(txData, members = [], balances = {}) {
   const wb = XLSX.utils.book_new()
 
   // Hoja 1: Transacciones
@@ -57,6 +60,14 @@ export function exportToExcel(txData, members) {
   ws2['!cols'] = [{ wch: 25 }, { wch: 14 }]
   XLSX.utils.book_append_sheet(wb, ws2, 'Resumen')
 
+  // Hoja 3: Saldo por persona (histórico completo, no solo lo exportado arriba)
+  if (members.length) {
+    const saldoRows = members.map(m => ({ Persona: m.name, 'Saldo actual (€)': balances[m.id] ?? 0 }))
+    const ws3 = XLSX.utils.json_to_sheet(saldoRows)
+    ws3['!cols'] = [{ wch: 22 }, { wch: 16 }]
+    XLSX.utils.book_append_sheet(wb, ws3, 'Saldo por persona')
+  }
+
   XLSX.writeFile(wb, `cuentas_compartidas_${today()}.xlsx`)
 }
 
@@ -64,10 +75,11 @@ export function exportToExcel(txData, members) {
 /**
  * Exporta un resumen visual a PDF.
  *
- * @param {Array} txData    - Transacciones normalizadas
- * @param {Array} members   - Miembros del grupo
+ * @param {Array} txData    - Transacciones normalizadas (pueden venir filtradas por fecha/tipo)
+ * @param {Array} members   - Miembros del grupo, para el resumen de saldos
+ * @param {Object} balances - {uid: saldo} — saldo real sobre todo el histórico, ver exportToExcel
  */
-export function exportToPDF(txData, members) {
+export function exportToPDF(txData, members = [], balances = {}) {
   const doc     = new jsPDF({ unit: 'mm', format: 'a4' })
   const todayFmt = fmtDate(new Date())
 
@@ -101,6 +113,23 @@ export function exportToPDF(txData, members) {
     headStyles: { fillColor: [37, 99, 235] },
     theme:      'striped',
   })
+
+  // Saldo por persona (histórico completo, no solo lo exportado arriba)
+  if (members.length) {
+    const afterBalanceTable = doc.lastAutoTable?.finalY || 60
+    doc.setFontSize(13)
+    doc.setTextColor(30, 41, 59)
+    doc.text('Saldo por Persona', 14, afterBalanceTable + 12)
+    autoTable(doc, {
+      startY: afterBalanceTable + 16,
+      head: [['Persona', 'Saldo actual']],
+      body: members.map(m => [m.name, formatCurrency(balances[m.id] ?? 0)]),
+      styles:       { fontSize: 10 },
+      headStyles:   { fillColor: [37, 99, 235] },
+      theme:        'striped',
+      columnStyles: { 1: { halign: 'right' } },
+    })
+  }
 
   // Historial completo en nueva página
   doc.addPage()

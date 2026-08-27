@@ -38,8 +38,8 @@ export function addRipple(e, element) {
   })
 }
 
-/** Partículas de colores que salen al hacer hover en un botón */
-export function addHoverParticles(element, _color = '#3b82f6') {
+/** Partículas de colores (arcoíris) que salen al hacer hover en un botón */
+export function addHoverParticles(element) {
   const count = 10
   const rect  = element.getBoundingClientRect()
   const cx    = rect.left + rect.width  / 2
@@ -73,13 +73,13 @@ export function addHoverParticles(element, _color = '#3b82f6') {
       opacity:    [1, 0],
       duration:   900,
       easing:     'easeOutExpo',
-      onComplete: () => { try { el.remove() } catch (_) {} },
+      onComplete: () => { try { el.remove() } catch { /* ya se había quitado */ } },
     })
 
     return el
   })
 
-  return () => particles.forEach(p => { try { p.remove() } catch (_) {} })
+  return () => particles.forEach(p => { try { p.remove() } catch { /* ya se había quitado */ } })
 }
 
 /** Tilt 3D al pasar el cursor por una tarjeta */

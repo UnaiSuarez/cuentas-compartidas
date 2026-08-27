@@ -115,7 +115,10 @@ export function AppProvider({ children }) {
     })
 
     return unsub
-  }, [])
+    // subscribeToGroup se declara más abajo en este mismo componente (const,
+    // useCallback con deps []) — añadirla aquí directamente lanzaría un
+    // ReferenceError (temporal dead zone), así que se omite a propósito.
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   function cancelListeners() {
     unsubTxRef.current?.()

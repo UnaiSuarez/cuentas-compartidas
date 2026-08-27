@@ -1,5 +1,5 @@
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
-import { motion, AnimatePresence }     from 'framer-motion'
+import { useState, useMemo, useEffect, useRef, useCallback, lazy, Suspense } from 'react'
+import { AnimatePresence }             from 'framer-motion'
 import {
   Plus, Search, Pencil, Trash2,
   TrendingUp, TrendingDown, Landmark, X, Download, Upload,
@@ -7,11 +7,15 @@ import {
 } from 'lucide-react'
 import { useApp }                      from '../../context/AppContext'
 import { useTransactions }             from '../../hooks/useTransactions'
-import { exportToExcel, exportToPDF, exportToCSV } from '../../utils/exporters'
+import { useSettlement }               from '../../hooks/useSettlement'
 import { formatCurrency, formatDate }  from '../../utils/formatters'
 import { addRipple, addHoverParticles, staggerReveal } from '../../utils/animeHelpers'
 import TransactionForm                 from './TransactionForm'
-import ExcelImportModal                from '../Import/ExcelImportModal'
+
+// La librería de parseo de Excel (xlsx) es pesada y solo hace falta cuando
+// alguien abre este modal de verdad — cargarla siempre en el bundle principal
+// penalizaba a todo el mundo por una función que casi nadie usa a diario.
+const ExcelImportModal = lazy(() => import('../Import/ExcelImportModal'))
 
 const DATE_FILTERS = [
   { label: 'Todo',        value: 'all'   },
@@ -21,7 +25,7 @@ const DATE_FILTERS = [
 ]
 
 /** Botón con ripple y partículas al hover */
-function AnimatedButton({ onClick, className, children, 'data-tutorial': dataTutorial, particleColor = '#3b82f6' }) {
+function AnimatedButton({ onClick, className, children, 'data-tutorial': dataTutorial }) {
   const btnRef = useRef(null)
 
   const handleClick = useCallback((e) => {
@@ -30,8 +34,8 @@ function AnimatedButton({ onClick, className, children, 'data-tutorial': dataTut
   }, [onClick])
 
   const handleMouseEnter = useCallback(() => {
-    if (btnRef.current) addHoverParticles(btnRef.current, particleColor)
-  }, [particleColor])
+    if (btnRef.current) addHoverParticles(btnRef.current)
+  }, [])
 
   return (
     <button
@@ -66,8 +70,9 @@ function toInputDate(d) {
 const VISIBLE_STEP = 30
 
 export default function TransactionList() {
-  const { transactions, groupMembers, categories, userProfile } = useApp()
+  const { transactions, groupMembers, categories } = useApp()
   const { deleteTransaction } = useTransactions()
+  const { summary } = useSettlement()
 
   const [showForm,     setShowForm]     = useState(false)
   const [editData,     setEditData]     = useState(null)
@@ -85,7 +90,7 @@ export default function TransactionList() {
 
   const listRef = useRef(null)
 
-  const getMemberName = id => groupMembers.find(m => m.id === id)?.name || '—'
+  const getMemberName = useCallback(id => groupMembers.find(m => m.id === id)?.name || '—', [groupMembers])
 
   // ── Filtrado
   const filtered = useMemo(() => {
@@ -120,7 +125,7 @@ export default function TransactionList() {
       }
       return true
     })
-  }, [transactions, search, dateFilter, typeFilter, catFilter, specificDate, groupMembers])
+  }, [transactions, search, dateFilter, typeFilter, catFilter, specificDate, getMemberName])
 
   // ── Ordenación: por fecha del gasto o por cuándo se añadió, con desempate
   // por el otro criterio (así dos gastos del mismo día quedan por orden de alta)
@@ -178,11 +183,14 @@ export default function TransactionList() {
     }))
   }
 
-  function handleExport(format) {
+  // xlsx/jspdf son pesados y solo hacen falta al exportar de verdad — import()
+  // dinámico para no meterlos en el bundle principal de todo el mundo.
+  async function handleExport(format) {
     const data = prepareExportData()
-    if (format === 'excel') exportToExcel(data, groupMembers)
-    if (format === 'pdf')   exportToPDF(data, groupMembers)
-    if (format === 'csv')   exportToCSV(data)
+    const exporters = await import('../../utils/exporters')
+    if (format === 'excel') exporters.exportToExcel(data, groupMembers, summary.balances)
+    if (format === 'pdf')   exporters.exportToPDF(data, groupMembers, summary.balances)
+    if (format === 'csv')   exporters.exportToCSV(data)
     setShowExport(false)
   }
 
@@ -239,7 +247,6 @@ export default function TransactionList() {
           <AnimatedButton
             data-tutorial="new-transaction"
             onClick={openNew}
-            particleColor="#3b82f6"
             className="relative flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white
                        px-4 py-2 rounded-xl text-sm font-medium transition-all active:scale-95 overflow-hidden"
           >
@@ -259,10 +266,16 @@ export default function TransactionList() {
         )}
       </AnimatePresence>
 
-      {/* ── Modal importar Excel */}
+      {/* ── Modal importar Excel (carga diferida, tira de la librería xlsx) */}
       <AnimatePresence>
         {showImport && (
-          <ExcelImportModal onClose={() => setShowImport(false)} />
+          <Suspense fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70">
+              <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin"/>
+            </div>
+          }>
+            <ExcelImportModal onClose={() => setShowImport(false)} />
+          </Suspense>
         )}
       </AnimatePresence>
 
@@ -375,6 +388,20 @@ export default function TransactionList() {
             {f.label}
           </button>
         ))}
+        {categories.length > 0 && (
+          <select
+            value={catFilter}
+            onChange={e => setCatFilter(e.target.value)}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all bg-slate-800/60 border
+                       focus:outline-none focus:ring-2 focus:ring-blue-500/40
+                       ${catFilter ? 'text-blue-300 border-blue-500/40' : 'text-slate-400 border-slate-700/40'}`}
+          >
+            <option value="">Todas las categorías</option>
+            {categories.map(c => (
+              <option key={c.id} value={c.id}>{c.icon} {c.label}</option>
+            ))}
+          </select>
+        )}
       </div>
 
       <p className="text-xs text-slate-500">

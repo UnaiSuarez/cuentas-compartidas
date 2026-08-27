@@ -5,7 +5,7 @@ import {
   sendPasswordResetEmail,
 } from 'firebase/auth'
 import {
-  doc, setDoc, getDoc, addDoc, updateDoc, deleteDoc,
+  doc, setDoc, getDoc, addDoc, updateDoc,
   collection, query, where, getDocs,
   serverTimestamp, arrayUnion, arrayRemove,
 } from 'firebase/firestore'

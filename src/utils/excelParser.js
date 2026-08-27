@@ -190,7 +190,6 @@ function parseWorkbook(workbook) {
     const ws   = workbook.Sheets[sheetName]
     const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null })
 
-    const sheetPersonsBefore = personSet.size
     let i = 0
 
     while (i < rows.length) {
