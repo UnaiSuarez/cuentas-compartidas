@@ -9,6 +9,18 @@ import { buildCalendarDays, dayScheduleState } from '../../utils/calculateCleani
 
 const WEEKDAY_LABELS = ['L', 'M', 'X', 'J', 'V', 'S', 'D']
 
+/** Agrupa los slots de un día por responsable, en el orden en que aparecen (para no repetir el nombre por cada zona). */
+function groupSlotsByAssignee(slots) {
+  const order = []
+  const map = {}
+  slots.forEach(slot => {
+    const key = slot.assignedTo || '__unassigned__'
+    if (!map[key]) { map[key] = []; order.push(key) }
+    map[key].push(slot)
+  })
+  return order.map(key => ({ assignedTo: key === '__unassigned__' ? null : key, slots: map[key] }))
+}
+
 export default function CleaningCalendar({ settings, members, tasksByKey, selectedDate, onSelectDate }) {
   const [monthOffset, setMonthOffset] = useState(0)
 
@@ -71,22 +83,27 @@ export default function CleaningCalendar({ settings, members, tasksByKey, select
               <span className={`text-xs font-semibold ${todayCell ? 'text-blue-400' : 'text-white'}`}>
                 {format(day.dateObj, 'd')}
               </span>
-              <div className="flex flex-col gap-0.5 w-full">
-                {day.slots.map(slot => {
-                  const member = members.find(m => m.id === slot.assignedTo)
-                  const nameColor = slot.status === 'missed' || slot.status === 'justification_pending' ? 'text-red-400'
-                    : slot.status === 'done' ? 'text-emerald-400' : 'text-slate-400'
+              <div className="flex flex-col gap-1 w-full">
+                {groupSlotsByAssignee(day.slots).map(group => {
+                  const member = members.find(m => m.id === group.assignedTo)
                   return (
-                    <div key={slot.slotId} className="flex items-center gap-0.5 w-full leading-tight">
-                      {slot.status === 'done'   && <Check size={9} className="text-emerald-400 shrink-0"/>}
-                      {(slot.status === 'missed' || slot.status === 'justification_pending') && <XIcon size={9} className="text-red-400 shrink-0"/>}
-                      {slot.status === 'pending' && (
-                        <span className="w-1.5 h-1.5 rounded-full shrink-0"
-                          style={{ backgroundColor: member?.color || '#475569' }}/>
-                      )}
-                      <span className={`text-[9px] truncate ${nameColor}`}>
-                        {member?.name?.split(' ')[0] || (slot.assignedTo ? '?' : '—')}
-                      </span>
+                    <div key={group.assignedTo || 'unassigned'} className="w-full leading-tight">
+                      <p className="text-[9px] truncate text-slate-300">
+                        {member?.name?.split(' ')[0] || (group.assignedTo ? '?' : 'Sin asignar')}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 mt-0.5">
+                        {group.slots.map(slot => (
+                          <span key={slot.slotId} title={slot.zoneLabel} className="flex items-center gap-0.5">
+                            {slot.status === 'done'   && <Check size={7} className="text-emerald-400 shrink-0"/>}
+                            {(slot.status === 'missed' || slot.status === 'justification_pending') && <XIcon size={7} className="text-red-400 shrink-0"/>}
+                            {slot.status === 'pending' && (
+                              <span className="w-1 h-1 rounded-full shrink-0"
+                                style={{ backgroundColor: member?.color || '#475569' }}/>
+                            )}
+                            <span className="text-[9px] leading-none">{slot.zoneIcon}</span>
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   )
                 })}

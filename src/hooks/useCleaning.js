@@ -583,6 +583,38 @@ export function useCleaning() {
   }
 
   /**
+   * Deshace una zona ya marcada como hecha (por error, o para repetirla) —
+   * a diferencia de disputeMark (solo admin, "creo que mintió"), esta la
+   * puede usar también el propio asignado sobre su propia zona. Vuelve a
+   * 'pending' y limpia el checklist entero para poder rehacerlo desde cero.
+   */
+  async function reopenSlot(slot) {
+    if (!groupId || !userProfile || !slot.task) return
+    setSubmitting(true)
+    setError(null)
+    try {
+      await updateDoc(taskRef(slot.taskKey), {
+        status: 'pending',
+        doneBy: deleteField(),
+        doneAt: deleteField(),
+        checklist: deleteField(),
+        reopenedBy: userProfile.id,
+        reopenedByName: userProfile.name,
+        reopenedAt: serverTimestamp(),
+      })
+      await recordActivity({
+        ...activityBase(slot), type: 'reopened', assignedTo: slot.assignedTo,
+        actorId: userProfile.id, actorName: userProfile.name,
+      })
+    } catch (e) {
+      setError('Error al deshacer: ' + e.message)
+      throw e
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  /**
    * Revisa el calendario reciente y:
    *  - marca como falladas las tareas pasadas que quedaron pendientes y aplica penalización
    *  - recuerda al usuario si hoy le toca algo
@@ -624,7 +656,7 @@ export function useCleaning() {
   return {
     tasksByKey,
     markDone, claimSlot, claimRecurring, addHistoricalCleaning, assignSlot, unassignSlot, undoMissed, disputeMark,
-    submitJustification, voteJustification, toggleChecklistItem,
+    reopenSlot, submitJustification, voteJustification, toggleChecklistItem,
     runChecks,
     updateCleaningSettings,
     submitting, error, setError,

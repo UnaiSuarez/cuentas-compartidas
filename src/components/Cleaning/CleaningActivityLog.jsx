@@ -16,6 +16,7 @@ const EVENT = {
   extra_added: { label: 'añadió un día extra de limpieza', Icon: CalendarPlus, color: 'text-blue-400' },
   missed: { label: 'marcó la tarea como no hecha', Icon: X, color: 'text-red-400' },
   missed_corrected: { label: 'corrigió un fallo', Icon: Undo2, color: 'text-slate-400' },
+  reopened: { label: 'deshizo una zona ya hecha, para rehacerla', Icon: Undo2, color: 'text-slate-400' },
   disputed: { label: 'puso en duda la confirmación', Icon: Flag, color: 'text-amber-400' },
   justification_submitted: { label: 'presentó un justificante', Icon: FileText, color: 'text-amber-400' },
   justification_vote: { label: 'aprobó el justificante', Icon: ThumbsUp, color: 'text-emerald-400' },

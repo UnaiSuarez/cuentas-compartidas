@@ -23,7 +23,7 @@ const STATUS_LABEL = {
   excused: { text: '✓ Justificado', cls: 'text-blue-400' },
 }
 
-function SlotCard({ slot, members, isAdmin, myUid, mode, onDone, onToggleChecklistItem, onClaim, onClaimRecurring, onJustify, onVoteJustification, onAssign, onUnassign, onUndo, onDispute, submitting }) {
+function SlotCard({ slot, members, isAdmin, myUid, mode, onDone, onToggleChecklistItem, onClaim, onClaimRecurring, onJustify, onVoteJustification, onAssign, onUnassign, onUndo, onDispute, onReopen, submitting }) {
   const [assigning, setAssigning] = useState(false)
   const member = members.find(m => m.id === slot.assignedTo)
   const Av = member ? getAvatarByKey(member.avatar) : null
@@ -70,6 +70,14 @@ function SlotCard({ slot, members, isAdmin, myUid, mode, onDone, onToggleCheckli
           <button onClick={() => onDispute(slot)} disabled={submitting} title="Poner en duda esta confirmación (por si mintió)"
             className="p-1.5 text-slate-500 hover:text-amber-400 hover:bg-amber-500/10 rounded-lg transition-all">
             <Flag size={14}/>
+          </button>
+        )}
+
+        {slot.status === 'done' && (isMine || isAdmin) && (
+          <button onClick={() => onReopen(slot)} disabled={submitting} title="Deshacer y volver a empezar el checklist"
+            className="flex items-center gap-1 text-xs bg-slate-700 hover:bg-slate-600 text-slate-300
+                       px-3 py-1.5 rounded-lg transition-all disabled:opacity-50">
+            <Undo2 size={13}/> Deshacer
           </button>
         )}
 
@@ -194,7 +202,7 @@ export default function CleaningPage() {
   const { userProfile, groupMembers, isAdmin, cleaningTasks, cleaningActivity, cleaningSettings, fines } = useApp()
   const {
     tasksByKey, markDone, claimSlot, claimRecurring, addHistoricalCleaning, assignSlot, unassignSlot, undoMissed, disputeMark,
-    submitJustification, voteJustification, toggleChecklistItem,
+    reopenSlot, submitJustification, voteJustification, toggleChecklistItem,
     runChecks, updateCleaningSettings, submitting,
   } = useCleaning()
 
@@ -245,6 +253,11 @@ export default function CleaningPage() {
   async function handleDispute(slot) {
     if (!confirm('¿Poner en duda esta confirmación? Vuelve a quedar pendiente y, si el día ya pasó, puede contar como fallo.')) return
     await disputeMark(slot)
+  }
+
+  async function handleReopen(slot) {
+    if (!confirm('¿Deshacer esta zona? Vuelve a quedar pendiente y se reinicia el checklist para poder rehacerla.')) return
+    await reopenSlot(slot)
   }
 
   return (
@@ -312,6 +325,7 @@ export default function CleaningPage() {
                 onUnassign={unassignSlot}
                 onUndo={undoMissed}
                 onDispute={handleDispute}
+                onReopen={handleReopen}
                 submitting={submitting}
               />
             ))}
