@@ -218,16 +218,6 @@ export async function checkBalancesAndNotify(allTransactions, groupMembers) {
   await Promise.all(jobs)
 }
 
-// ─── Limpieza: recordatorio del día ──────────────────────────────────────────
-export async function notifyCleaningDueToday(member, zoneLabel) {
-  if (!cooldownOk(`clean_due_${member?.id}_${new Date().toDateString()}`, 20 * 3_600_000)) return
-  await dispatchTo(member, {
-    title: '🧹 Hoy te toca limpiar',
-    body:  `No olvides: ${zoneLabel}. Márcalo como hecho cuando termines.`,
-    data:  { screen: 'limpieza' },
-  })
-}
-
 // ─── Limpieza: tarea asignada (manual o admin) ───────────────────────────────
 export async function notifyCleaningAssigned(member, zoneLabel, dateLabel) {
   await dispatchTo(member, {

@@ -2,10 +2,22 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Un perfil solo lo puede leer su propietario o alguien que comparta
-    // al menos una sala con él (necesario para cargar miembros del grupo).
-    // Antes cualquier usuario autenticado podía leer cualquier perfil ajeno
-    // — incluida su suscripción de Web Push — aunque no fuera de su grupo.
+    // Cuenta de servicio de solo lectura para api/daily-reminders.js (cron
+    // externo de recordatorios de limpieza) — en vez de una Firebase Admin
+    // service account con acceso total, es un uid fijo de una cuenta de
+    // Firebase Auth dedicada (sin persona detrás, sin contraseña conocida
+    // salvo por el propio servidor) a la que se le da lectura acotada solo
+    // a lo que ese cron necesita mirar. Nunca puede escribir nada.
+    function isServiceAccount() {
+      return request.auth != null && request.auth.uid == 'v7xXR2bXCfTvEZyTabvIM4WrgPn1';
+    }
+
+    // Un perfil solo lo puede leer su propietario, alguien que comparta al
+    // menos una sala con él (necesario para cargar miembros del grupo), o la
+    // cuenta de servicio del cron (necesita el nombre/token de cada miembro
+    // para poder avisarle, sin estar en ninguno de sus grupos). Antes
+    // cualquier usuario autenticado podía leer cualquier perfil ajeno —
+    // incluida su suscripción de Web Push — aunque no fuera de su grupo.
     // Solo el propietario puede escribir su perfil.
     match /users/{uid} {
       // "resource" = el perfil que se intenta leer; solo necesitamos un get()
@@ -17,7 +29,7 @@ service cloud.firestore {
       }
 
       allow read:  if request.auth != null
-                  && (request.auth.uid == uid || sharesGroupWith());
+                  && (request.auth.uid == uid || sharesGroupWith() || isServiceAccount());
       allow write: if request.auth != null && request.auth.uid == uid;
     }
 
@@ -100,7 +112,13 @@ service cloud.firestore {
       }
 
       match /cleaningTasks/{taskId} {
-        allow read, write: if request.auth != null
+        // La cuenta de servicio del cron también puede leer (nunca escribir)
+        // — necesita ver el estado de hoy/mañana para saber a quién avisar.
+        allow read: if isServiceAccount()
+          || (request.auth != null
+              && request.auth.uid in
+                 get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds);
+        allow write: if request.auth != null
           && request.auth.uid in
              get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
       }

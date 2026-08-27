@@ -22,7 +22,7 @@ import {
 } from '../utils/calculateCleaningRotation'
 import { activeFinesForTask } from '../utils/cleaningFines'
 import {
-  notifyCleaningAssigned, notifyCleaningDueToday,
+  notifyCleaningAssigned,
   notifyCleaningMissed, notifyCleaningUnassigned, notifyCleaningJustification,
 } from '../utils/pushNotifications'
 
@@ -557,8 +557,6 @@ export function useCleaning() {
           slot.task.justification.deadline < today
         ) {
           await handleMissed(slot, 'justification_expired')
-        } else if (day.date === today && slot.status === 'pending' && slot.assignedTo === userProfile.id) {
-          await notifyCleaningDueToday(userProfile, slot.zoneLabel)
         } else if (
           cleaningSettings.mode === 'manual' && day.date >= today &&
           slot.status === 'pending' && !slot.assignedTo
