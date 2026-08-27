@@ -59,6 +59,15 @@ export default async function handler(req, res) {
   const webhookSecret  = process.env.TELEGRAM_WEBHOOK_SECRET
   const receivedSecret = req.headers['x-telegram-bot-api-secret-token']
   if (!botToken || !webhookSecret || receivedSecret !== webhookSecret) {
+    // Diagnóstico sin exponer los valores: solo si existen o no, para poder
+    // distinguir "faltan variables de entorno" de "no coincide el secreto"
+    // mirando los logs de la función en Vercel.
+    console.warn('[telegram-webhook] auth fallida', {
+      hasBotToken:      !!botToken,
+      hasWebhookSecret: !!webhookSecret,
+      receivedHeader:   !!receivedSecret,
+      secretsMatch:     !!webhookSecret && webhookSecret === receivedSecret,
+    })
     res.status(401).json({ error: 'Firma inválida' })
     return
   }
