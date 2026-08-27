@@ -10,6 +10,7 @@ import {
 } from 'firebase/firestore'
 import { auth, db } from '../config/firebase'
 import { defaultCleaningSettings, isActiveDay, todayStr } from '../utils/calculateCleaningRotation'
+import { defaultRecurringTransactions } from '../utils/recurringTransactions'
 
 const AppContext = createContext(null)
 
@@ -37,6 +38,7 @@ export function AppProvider({ children }) {
   const [cleaningActivity, setCleaningActivity] = useState([])
   const [cleaningSettings, setCleaningSettings] = useState(defaultCleaningSettings())
   const [fines,            setFines]            = useState([])
+  const [recurringTransactions, setRecurringTransactions] = useState(defaultRecurringTransactions())
 
   const [darkMode,  setDarkMode]  = useState(() => localStorage.getItem('theme') !== 'light')
   const [loading,   setLoading]   = useState(true)
@@ -143,6 +145,7 @@ export function AppProvider({ children }) {
     setCleaningActivity([])
     setCleaningSettings(defaultCleaningSettings())
     setFines([])
+    setRecurringTransactions(defaultRecurringTransactions())
   }
 
   function resetGroupData() {
@@ -156,6 +159,7 @@ export function AppProvider({ children }) {
     setCleaningActivity([])
     setCleaningSettings(defaultCleaningSettings())
     setFines([])
+    setRecurringTransactions(defaultRecurringTransactions())
   }
 
   const subscribeToGroup = useCallback((gId) => {
@@ -167,6 +171,7 @@ export function AppProvider({ children }) {
       setGroupSettings(data.settings || null)
       if (data.categories) setCategories(data.categories)
       setCleaningSettings({ ...defaultCleaningSettings(), ...(data.cleaningSettings || {}) })
+      setRecurringTransactions(data.recurringTransactions || defaultRecurringTransactions())
       setGroupInfo({
         name:      data.name,
         code:      data.code,
@@ -276,6 +281,15 @@ export function AppProvider({ children }) {
     })
   }
 
+  /** Actualiza la lista de gastos/ingresos fijos (recurrentes) del grupo activo */
+  async function updateRecurringTransactions(newList) {
+    if (!groupId) return
+    await updateDoc(doc(db, 'groups', groupId), {
+      recurringTransactions: newList,
+      updatedAt: serverTimestamp(),
+    })
+  }
+
   /** Actualiza la configuración de limpieza del grupo (modo, granularidad, zonas, rotación, penalización) */
   async function updateCleaningSettings(newSettings) {
     if (!groupId) return
@@ -354,10 +368,11 @@ export function AppProvider({ children }) {
     messages,
     categories, groupSettings,
     cleaningTasks, cleaningActivity, cleaningSettings, fines,
+    recurringTransactions,
     isAdmin,
     loading, error, setError,
     logout, updateUserProfile,
-    updateGroupCategories, updateGroupName, updateCleaningSettings,
+    updateGroupCategories, updateGroupName, updateCleaningSettings, updateRecurringTransactions,
     switchActiveGroup, clearActiveGroup,
     onProfileCreated,
     darkMode, toggleDarkMode,

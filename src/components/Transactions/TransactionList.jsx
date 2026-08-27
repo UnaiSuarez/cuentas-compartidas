@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect, useRef, useCallback, lazy, Suspense } fro
 import { AnimatePresence }             from 'framer-motion'
 import {
   Plus, Search, Pencil, Trash2,
-  TrendingUp, TrendingDown, Landmark, X, Download, Upload,
+  TrendingUp, TrendingDown, Landmark, X, Download, Upload, Repeat,
   ChevronDown, ArrowDownUp, Calendar,
 } from 'lucide-react'
 import { useApp }                      from '../../context/AppContext'
@@ -11,6 +11,7 @@ import { useSettlement }               from '../../hooks/useSettlement'
 import { formatCurrency, formatDate }  from '../../utils/formatters'
 import { addRipple, addHoverParticles, staggerReveal } from '../../utils/animeHelpers'
 import TransactionForm                 from './TransactionForm'
+import RecurringTransactionsPanel      from './RecurringTransactionsPanel'
 
 // La librería de parseo de Excel (xlsx) es pesada y solo hace falta cuando
 // alguien abre este modal de verdad — cargarla siempre en el bundle principal
@@ -70,7 +71,7 @@ function toInputDate(d) {
 const VISIBLE_STEP = 30
 
 export default function TransactionList() {
-  const { transactions, groupMembers, categories } = useApp()
+  const { transactions, groupMembers, categories, userProfile, recurringTransactions, updateRecurringTransactions } = useApp()
   const { deleteTransaction } = useTransactions()
   const { summary } = useSettlement()
 
@@ -86,6 +87,7 @@ export default function TransactionList() {
   const [deleting,     setDeleting]     = useState(null)
   const [showExport,   setShowExport]   = useState(false)
   const [showImport,   setShowImport]   = useState(false)
+  const [showRecurring, setShowRecurring] = useState(false)
   const [visibleCount, setVisibleCount] = useState(VISIBLE_STEP)
 
   const listRef = useRef(null)
@@ -243,6 +245,17 @@ export default function TransactionList() {
             <span className="hidden sm:inline">Importar</span>
           </button>
 
+          {/* Gastos/ingresos fijos (recurrentes) */}
+          <button
+            onClick={() => setShowRecurring(true)}
+            className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300
+                       px-3 py-2 rounded-xl text-sm transition-all"
+            title="Gastos e ingresos recurrentes"
+          >
+            <Repeat size={15}/>
+            <span className="hidden sm:inline">Recurrentes</span>
+          </button>
+
           {/* Nueva transacción */}
           <AnimatedButton
             data-tutorial="new-transaction"
@@ -262,6 +275,20 @@ export default function TransactionList() {
           <TransactionForm
             onClose={() => { setShowForm(false); setEditData(null) }}
             editData={editData}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* ── Gastos/ingresos fijos (recurrentes) */}
+      <AnimatePresence>
+        {showRecurring && (
+          <RecurringTransactionsPanel
+            templates={recurringTransactions}
+            members={groupMembers}
+            categories={categories}
+            userProfile={userProfile}
+            onSave={updateRecurringTransactions}
+            onClose={() => setShowRecurring(false)}
           />
         )}
       </AnimatePresence>

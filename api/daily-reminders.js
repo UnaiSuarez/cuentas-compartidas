@@ -1,31 +1,43 @@
 /**
- * Función serverless (Vercel) — recordatorio diario de limpieza, disparado
- * por un cron EXTERNO (cron-job.org, una vez al día — ver CLAUDE.md). No usa
- * Vercel Cron a propósito: 1 sola ejecución/día en el plan gratis, y es por
- * cuenta, no por proyecto — se reserva para otro proyecto del usuario.
+ * Función serverless (Vercel) — vigilante diario, disparado por un cron
+ * EXTERNO (cron-job.org, una vez al día — ver CLAUDE.md). No usa Vercel Cron
+ * a propósito: 1 sola ejecución/día en el plan gratis, y es por cuenta, no
+ * por proyecto — se reserva para otro proyecto del usuario.
  *
- * Hace dos cosas por cada grupo, una vez al día, aunque nadie abra la app:
+ * Hace, por cada grupo, una vez al día, aunque nadie abra la app:
  *
- *   1. Detecta fallos y aplica multas — el mismo trabajo que hoy solo hacía
- *      runChecks() en el navegador (100% reactivo, dependía de que alguien
- *      tuviera la app abierta). Aquí se replica esa misma lógica
+ *   1. Limpieza (solo si el grupo la tiene configurada): detecta fallos y
+ *      aplica multas — el mismo trabajo que hoy solo hacía runChecks() en
+ *      el navegador (100% reactivo). Se replica esa misma lógica
  *      (handleMissed/applyMissedPenalty de useCleaning.js) server-side, con
  *      las mismas escrituras exactas, autorizadas por reglas de Firestore
  *      muy acotadas (ver isServiceAccount() en firestore.rules).
  *
- *   2. Manda un resumen personal a cada miembro: qué tiene pendiente hoy o
- *      mañana, si algo suyo sigue dentro del margen de gracia (y cuántos
- *      días le quedan), si se le acaba de multar, o — si no hay nada de lo
- *      anterior — cuándo es su próximo turno (solo si cae en los próximos
- *      NEXT_TURN_HORIZON_DAYS días, para no avisar todos los días a quien le
- *      toca dentro de tres semanas).
+ *   2. Gastos/ingresos fijos (independiente de limpieza): genera la
+ *      transacción de cada plantilla recurrente que venza hoy
+ *      (group.recurringTransactions), de forma idempotente (nunca duplica
+ *      aunque el cron se ejecute dos veces el mismo día), y lo anuncia en
+ *      el chat del grupo.
+ *
+ *   3. Saldo extremo (independiente de limpieza): mismo umbral/mensaje que
+ *      checkBalancesAndNotify() en pushNotifications.js, calculado con el
+ *      mismo motor (calculateBalances) sobre el historial completo.
+ *
+ *   4. Resumen personal a cada miembro combinando 2 y 3 con lo de limpieza:
+ *      qué tiene pendiente hoy/mañana, margen de gracia con días restantes,
+ *      multa recién puesta, saldo extremo, o su próximo turno si cae dentro
+ *      de NEXT_TURN_HORIZON_DAYS días — todo en un único aviso, no varios.
+ *
+ *   5. Modo manual de limpieza: aviso a TODO el grupo si un turno de
+ *      hoy/mañana sigue sin nadie apuntado.
  *
  * Requiere una sesión "de servicio": una cuenta de Firebase Auth dedicada
  * (CRON_SERVICE_EMAIL/CRON_SERVICE_PASSWORD), con permisos ACOTADOS en
- * firestore.rules (isServiceAccount()) — lectura de perfiles/tareas/multas,
- * y escritura muy estrecha (marcar 'missed', crear la multa, publicar el
- * aviso de sistema en el chat) — nunca una Firebase Admin service account
- * con acceso total.
+ * firestore.rules (isServiceAccount()) — lectura de perfiles/tareas/multas/
+ * transacciones, y escritura muy estrecha (marcar 'missed', crear la multa,
+ * crear una transacción recurrente con forma exacta, publicar avisos de
+ * sistema en el chat) — nunca una Firebase Admin service account con
+ * acceso total.
  *
  * Variables de entorno requeridas:
  *   CRON_SECRET                          — cron-job.org lo manda como query
@@ -40,11 +52,13 @@ import { initializeApp, getApps } from 'firebase/app'
 import { getAuth, signInWithEmailAndPassword } from 'firebase/auth'
 import {
   getFirestore, collection, getDocs, query, where,
-  doc, getDoc, setDoc, updateDoc, addDoc, runTransaction, serverTimestamp,
+  doc, getDoc, setDoc, updateDoc, addDoc, runTransaction, serverTimestamp, Timestamp,
 } from 'firebase/firestore'
 import { addDays, format, differenceInCalendarDays } from 'date-fns'
 import { defaultCleaningSettings, buildCalendarDays, taskKeyOf } from '../src/utils/calculateCleaningRotation.js'
 import { activeFinesForTask } from '../src/utils/cleaningFines.js'
+import { defaultRecurringTransactions, recurringTxKeyOf } from '../src/utils/recurringTransactions.js'
+import { calculateBalances } from '../src/utils/calculateSettlement.js'
 
 const firebaseConfig = {
   apiKey:            process.env.VITE_FIREBASE_API_KEY,
@@ -107,6 +121,59 @@ async function postSystemMessage(db, groupId, text) {
   await addDoc(collection(db, 'groups', groupId, 'messages'), {
     type: 'system', text, sender: 'system', senderName: 'Sistema', readBy: [], createdAt: serverTimestamp(),
   })
+}
+
+/**
+ * Genera (idempotentemente) las transacciones cuyas plantillas recurrentes
+ * vencen hoy — mismo id determinista por plantilla+mes que ya usan las
+ * multas por taskKey: si el cron se ejecuta dos veces el mismo día, la
+ * segunda pasada no crea nada nuevo (getDoc lo comprueba antes de escribir;
+ * si dos ejecuciones se solapan justo ahí, la propia regla de Firestore
+ * — solo permite 'create', nunca 'update' — rechaza la segunda con
+ * permission-denied, que aquí se traga como "ya la creó la otra pasada").
+ * Solo manda un mensaje de sistema al chat — nunca un push, un recibo fijo
+ * rutinario no debería interrumpir a nadie.
+ */
+async function generateRecurringForGroup(db, groupId, group, now) {
+  const templates = group.recurringTransactions || defaultRecurringTransactions()
+  const dayOfMonth = now.getDate()
+  const due = templates.filter(t => t.active && Number(t.dayOfMonth) === dayOfMonth)
+
+  for (const tpl of due) {
+    const yyyyMM = format(now, 'yyyy-MM')
+    const ref    = doc(db, 'groups', groupId, 'transactions', recurringTxKeyOf(tpl.id, yyyyMM))
+    const existing = await getDoc(ref)
+    if (existing.exists()) continue // ya generada este mes
+
+    const categoryLabel = (group.categories || []).find(c => c.id === tpl.category)?.label || tpl.category || 'Otros'
+
+    try {
+      await setDoc(ref, {
+        type: tpl.type, paymentMode: tpl.paymentMode || 'individual', amount: Number(tpl.amount),
+        category: tpl.category || 'other', categoryLabel,
+        description: tpl.label || '', paidBy: tpl.paidBy, splitAmong: tpl.splitAmong || [],
+        date: Timestamp.fromDate(now), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        createdBy: tpl.createdBy || '', source: 'recurring', recurringId: tpl.id,
+      })
+      const verb = tpl.type === 'income' ? 'Ingreso recurrente añadido' : 'Gasto recurrente añadido'
+      await postSystemMessage(db, groupId,
+        `🔁 ${verb}: "${tpl.label}" — ${Number(tpl.amount).toFixed(2)}€${categoryLabel ? ` (${categoryLabel})` : ''}.`)
+    } catch (e) {
+      if (e.code !== 'permission-denied') throw e
+    }
+  }
+}
+
+/** Mismo umbral/texto que checkBalancesAndNotify() en pushNotifications.js. */
+function balanceAlertFor(bal) {
+  if (bal < -50) return { title: '😵 Avatar en coma financiero', line: `Debes ${Math.abs(Math.round(bal))}€ al grupo. ¡Ingresa algo y resucítalo!` }
+  if (bal > 100) return { title: '🤑 ¡Estás forrado!', line: `Tienes ${Math.round(bal)}€ a favor. ¡Bien jugado, tacaño!` }
+  return null
+}
+
+/** Variante group-wide de sendReminder — manda el mismo aviso a todos los miembros. */
+async function sendReminderToGroup(idToken, members, title, body) {
+  await Promise.all(members.map(m => sendReminder(idToken, m, title, body)))
 }
 
 /**
@@ -198,12 +265,13 @@ function findNextSlotForMember(allDays, memberId, todayKey) {
 }
 
 /** Compone el resumen personal de un miembro; null si no hay nada que avisarle hoy. */
-function buildDigest(member, { allDays, todayKey, tomorrowKey, graceByMember, newlyFinedByMember }) {
+function buildDigest(member, { allDays, todayKey, tomorrowKey, graceByMember, newlyFinedByMember, balances }) {
   const mine = s => s.assignedTo === member.id
   const todaySlots    = (allDays.find(d => d.date === todayKey)?.slots || []).filter(mine)
   const tomorrowSlots = (allDays.find(d => d.date === tomorrowKey)?.slots || []).filter(mine)
   const graceSlots    = graceByMember[member.id] || []
   const newFines      = newlyFinedByMember[member.id] || []
+  const balanceAlert  = balanceAlertFor(balances?.[member.id] ?? 0)
 
   let nextSlot = null
   if (!todaySlots.length && !tomorrowSlots.length) {
@@ -214,12 +282,13 @@ function buildDigest(member, { allDays, todayKey, tomorrowKey, graceByMember, ne
     }
   }
 
-  if (!todaySlots.length && !tomorrowSlots.length && !graceSlots.length && !newFines.length && !nextSlot) return null
+  if (!todaySlots.length && !tomorrowSlots.length && !graceSlots.length && !newFines.length && !nextSlot && !balanceAlert) return null
 
   const title = todaySlots.length ? '🧹 Hoy te toca limpiar'
     : tomorrowSlots.length ? '📅 Mañana te toca limpiar'
     : newFines.length ? '⚠️ Multa de limpieza'
     : graceSlots.length ? '⏳ Limpieza pendiente'
+    : balanceAlert ? balanceAlert.title
     : '🗓️ Tu próximo turno de limpieza'
 
   const parts = []
@@ -227,6 +296,7 @@ function buildDigest(member, { allDays, todayKey, tomorrowKey, graceByMember, ne
   if (tomorrowSlots.length) parts.push(`Mañana: ${tomorrowSlots.map(s => s.zoneLabel).join(', ')}.`)
   graceSlots.forEach(g => parts.push(`${g.slot.zoneLabel} del ${g.slot.date} sigue pendiente — te quedan ${g.daysLeft} día(s) de margen.`))
   newFines.forEach(f => parts.push(`Se te ha multado por no limpiar "${f.zoneLabel}" del ${f.date} (${f.amount}€).`))
+  if (balanceAlert) parts.push(balanceAlert.line)
   if (nextSlot) parts.push(`Tu próximo turno: ${nextSlot.zoneLabel} el ${nextSlot.date}.`)
 
   return { title, body: parts.join(' ') }
@@ -272,33 +342,67 @@ export default async function handler(req, res) {
   for (const groupDoc of groupsSnap.docs) {
     const groupId = groupDoc.id
     try {
-      const group    = groupDoc.data()
-      const settings = { ...defaultCleaningSettings(), ...(group.cleaningSettings || {}) }
-      if (!settings.activeDays?.length || !settings.startDate) continue
+      const group = groupDoc.data()
 
+      // Miembros y multas hacen falta siempre (limpieza, saldo, o ambos) —
+      // ya no dependen de que el grupo tenga Limpieza configurada.
       const members = await loadMembers(db, group.memberIds || [])
       if (!members.length) continue
 
-      const tasksByKey = await loadTasksInWindow(db, groupId, fromKey, toKey)
-      const finesSnap  = await getDocs(collection(db, 'groups', groupId, 'fines'))
-      const fines      = finesSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+      const finesSnap = await getDocs(collection(db, 'groups', groupId, 'fines'))
+      const fines     = finesSnap.docs.map(d => ({ id: d.id, ...d.data() }))
 
-      const newlyFined = await detectMissedForGroup(db, groupId, settings, members, tasksByKey, fines, todayKey)
-      missedDetected += newlyFined.length
+      // ── Limpieza: solo si el grupo la tiene configurada. El "continue" de
+      // antes saltaba TODO el grupo (incluido saldo/recurrentes, que son
+      // independientes) — ahora solo se salta esta parte.
+      const settings   = { ...defaultCleaningSettings(), ...(group.cleaningSettings || {}) }
+      const cleaningOn = !!(settings.activeDays?.length && settings.startDate)
+      let allDays = [], graceByMember = {}, newlyFinedByMember = {}
 
-      const allDays = buildCalendarDays(settings, members, tasksByKey, now, CHECK_WINDOW_PAST, HORIZON_FORWARD)
-      const graceByMember = computeGraceByMember(allDays, todayKey, Math.max(0, Number(settings.graceDays) || 0))
-      const newlyFinedByMember = {}
-      newlyFined.forEach(f => {
-        if (!newlyFinedByMember[f.memberId]) newlyFinedByMember[f.memberId] = []
-        newlyFinedByMember[f.memberId].push(f)
-      })
+      if (cleaningOn) {
+        const tasksByKey = await loadTasksInWindow(db, groupId, fromKey, toKey)
+        const newlyFined = await detectMissedForGroup(db, groupId, settings, members, tasksByKey, fines, todayKey)
+        missedDetected += newlyFined.length
 
+        allDays = buildCalendarDays(settings, members, tasksByKey, now, CHECK_WINDOW_PAST, HORIZON_FORWARD)
+        graceByMember = computeGraceByMember(allDays, todayKey, Math.max(0, Number(settings.graceDays) || 0))
+        newlyFined.forEach(f => {
+          if (!newlyFinedByMember[f.memberId]) newlyFinedByMember[f.memberId] = []
+          newlyFinedByMember[f.memberId].push(f)
+        })
+      }
+
+      // ── Gastos/ingresos fijos (independiente de limpieza) ──
+      await generateRecurringForGroup(db, groupId, group, now)
+
+      // ── Saldo (independiente de limpieza) — historial completo, igual
+      // que hace el cliente, para que el cálculo sea correcto ──
+      const txSnap          = await getDocs(collection(db, 'groups', groupId, 'transactions'))
+      const allTransactions = txSnap.docs.map(d => d.data())
+      const balances        = calculateBalances(allTransactions, members, fines)
+
+      // ── Resumen por persona (limpieza + saldo, un único aviso) ──
       for (const member of members) {
-        const digest = buildDigest(member, { allDays, todayKey, tomorrowKey, graceByMember, newlyFinedByMember })
+        const digest = buildDigest(member, { allDays, todayKey, tomorrowKey, graceByMember, newlyFinedByMember, balances })
         if (!digest) continue
         await sendReminder(idToken, member, digest.title, digest.body)
         notified++
+      }
+
+      // ── Hueco de limpieza sin cubrir hoy/mañana, modo manual (todo el grupo) ──
+      if (cleaningOn && settings.mode === 'manual') {
+        const gaps = []
+        for (const day of allDays) {
+          if (day.date !== todayKey && day.date !== tomorrowKey) continue
+          for (const slot of day.slots) {
+            if (slot.status === 'pending' && !slot.assignedTo) gaps.push({ zoneLabel: slot.zoneLabel, date: day.date })
+          }
+        }
+        if (gaps.length) {
+          const list = gaps.map(g => `"${g.zoneLabel}" (${g.date})`).join(', ')
+          await sendReminderToGroup(idToken, members, '📅 Falta gente por apuntarse',
+            `Nadie se ha apuntado a: ${list}. ¡Apúntate antes de que llegue el día!`)
+        }
       }
     } catch (e) {
       errors.push({ groupId, message: e.message })

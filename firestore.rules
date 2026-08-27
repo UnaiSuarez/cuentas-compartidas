@@ -99,7 +99,38 @@ service cloud.firestore {
 
       // Subcollections: solo miembros del grupo pueden leer y escribir.
       match /transactions/{txId} {
-        allow read, write: if request.auth != null
+        // Lectura: el cron necesita el historial completo para calcular
+        // saldos (mismo motor que el cliente, calculateBalances()) y para
+        // comprobar si una transacción recurrente de este mes ya existe.
+        allow read: if isServiceAccount()
+          || (request.auth != null
+              && request.auth.uid in
+                 get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds);
+
+        // El cron puede crear UNA transacción por cada plantilla recurrente
+        // vencida (group.recurringTransactions), con la misma forma que ya
+        // produce createTransaction() en el cliente más dos campos de
+        // trazabilidad que el cliente nunca escribe (source fijo a
+        // 'recurring', recurringId = qué plantilla la generó). Sin "update"
+        // ni "delete" para el cron — nunca toca una transacción ya creada.
+        // El propio código del cron comprueba antes con getDoc() si ya
+        // existe (ver daily-reminders.js); esta regla es el cierre de
+        // seguridad por si dos ejecuciones se solapan justo en ese hueco.
+        allow create: if isServiceAccount()
+          && request.resource.data.source == 'recurring'
+          && request.resource.data.recurringId is string
+          && request.resource.data.type in ['income', 'expense']
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0
+          && request.resource.data.paidBy is string
+          && request.resource.data.splitAmong is list
+          && request.resource.data.date is timestamp
+          && request.resource.data.keys().hasOnly(
+               ['type', 'paymentMode', 'amount', 'category', 'categoryLabel', 'description',
+                'paidBy', 'splitAmong', 'date', 'createdAt', 'updatedAt', 'createdBy',
+                'source', 'recurringId']);
+
+        allow write: if request.auth != null
           && request.auth.uid in
              get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
       }
