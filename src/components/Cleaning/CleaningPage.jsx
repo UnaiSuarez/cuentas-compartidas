@@ -5,7 +5,7 @@ import { es } from 'date-fns/locale'
 import { SlidersHorizontal, Check, UserPlus, UserMinus, X, CalendarOff, Undo2, Flag, CalendarRange, FileText, ThumbsUp, ThumbsDown } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { useCleaning } from '../../hooks/useCleaning'
-import { buildCalendarDays, taskKeyOf, todayStr } from '../../utils/calculateCleaningRotation'
+import { buildCalendarDays, slotsForDate, taskKeyOf, todayStr } from '../../utils/calculateCleaningRotation'
 import { getAvatarByKey } from '../../assets/avatars'
 import Confetti from '../Common/Confetti'
 import CleaningCalendar from './CleaningCalendar'
@@ -23,7 +23,7 @@ const STATUS_LABEL = {
   excused: { text: '✓ Justificado', cls: 'text-blue-400' },
 }
 
-function SlotCard({ slot, members, isAdmin, myUid, mode, onDone, onToggleChecklistItem, onClaim, onClaimRecurring, onJustify, onVoteJustification, onAssign, onUnassign, onUndo, onDispute, onReopen, submitting }) {
+function SlotCard({ slot, selectedDate, members, isAdmin, myUid, mode, onDone, onToggleChecklistItem, onClaim, onClaimRecurring, onJustify, onVoteJustification, onAssign, onUnassign, onUndo, onDispute, onReopen, submitting }) {
   const [assigning, setAssigning] = useState(false)
   const member = members.find(m => m.id === slot.assignedTo)
   const Av = member ? getAvatarByKey(member.avatar) : null
@@ -59,6 +59,11 @@ function SlotCard({ slot, members, isAdmin, myUid, mode, onDone, onToggleCheckli
         {slot.status === 'justification_pending' && (
           <p className="mt-1 text-xs text-amber-300/80 truncate">
             Aprobado {approvedVoterIds.length}/{requiredVoterIds.length}{pendingReviewers.length ? ` · faltan ${pendingReviewers.join(', ')}` : ''}
+          </p>
+        )}
+        {selectedDate && slot.date !== selectedDate && (
+          <p className="mt-0.5 text-[10px] text-amber-500/80">
+            Pendiente desde el {format(new Date(`${slot.date}T00:00:00`), "d 'de' MMMM", { locale: es })} · margen de gracia
           </p>
         )}
       </div>
@@ -242,6 +247,21 @@ export default function CleaningPage() {
     return buildCalendarDays(cleaningSettings, groupMembers, calendarTasksByKey, centerDate, 0, 0)[0]
   }, [selectedDate, cleaningSettings, groupMembers, calendarTasksByKey])
 
+  // Un día de margen de gracia no tiene tarea propia (no es día activo) — la
+  // tarea real vive en el día original, que sigue pendiente. Sin esto, entrar
+  // en un día "naranja" del calendario no mostraba nada que hacer, aunque el
+  // margen de gracia diga que todavía se puede. Se buscan hacia atrás, dentro
+  // de esa ventana, los slots de días activos que sigan sin resolver.
+  const graceOriginSlots = useMemo(() => {
+    const graceDays = Math.max(0, Number(cleaningSettings.graceDays) || 0)
+    if (!graceDays || slotsForDate(selectedDate, cleaningSettings).length) return []
+    const centerDate = new Date(`${selectedDate}T00:00:00`)
+    const pastDays = buildCalendarDays(cleaningSettings, groupMembers, calendarTasksByKey, centerDate, graceDays, -1)
+    return pastDays.flatMap(day => day.slots.filter(slot => slot.status === 'pending' || slot.status === 'justification_pending'))
+  }, [selectedDate, cleaningSettings, groupMembers, calendarTasksByKey])
+
+  const visibleSlots = [...(selectedDay?.slots || []), ...graceOriginSlots]
+
   const isToday = selectedDate === todayStr()
   const isPast = selectedDate < todayStr()
 
@@ -305,12 +325,13 @@ export default function CleaningPage() {
         <p className="text-slate-400 text-xs uppercase tracking-wider mb-4">
           {isToday ? 'Hoy' : format(new Date(`${selectedDate}T00:00:00`), "d 'de' MMMM", { locale: es })}
         </p>
-        {selectedDay?.slots.length ? (
+        {visibleSlots.length ? (
           <div className="space-y-2">
-            {selectedDay.slots.map(slot => (
+            {visibleSlots.map(slot => (
               <SlotCard
-                key={slot.slotId}
+                key={slot.taskKey || slot.slotId}
                 slot={slot}
+                selectedDate={selectedDate}
                 members={groupMembers}
                 isAdmin={isAdmin}
                 myUid={userProfile?.id}
