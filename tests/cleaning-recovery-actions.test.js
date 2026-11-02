@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+import { DAY_MS, attachApprovedRecoveries } from '../src/utils/cleaningRecovery.js'
+import { fineNetAmount } from '../src/utils/cleaningFines.js'
+
+const source = `
+  export const doc = (_, ...parts) => ({path: parts.join('/'), id: parts.at(-1)});
+  export const collection = doc;
+  export const getDocs = async ref => ({docs: [...globalThis.recoveryFixture.documents.keys()]
+    .filter(key => key.startsWith(ref.path + '/') && key.split('/').length === ref.path.split('/').length + 1)
+    .map(key => globalThis.recoveryFixture.snapshot(key))});
+  export const serverTimestamp = () => new Date(globalThis.recoveryFixture.clock);
+  export const Timestamp = {fromMillis: value => new Date(value)};
+  export const runTransaction = async (_, callback) => {
+    const writes = [];
+    const result = await callback({
+      get: async ref => globalThis.recoveryFixture.snapshot(ref.path),
+      set: (ref, value) => writes.push([ref.path, value]),
+      update: (ref, value) => writes.push([ref.path, {...globalThis.recoveryFixture.documents.get(ref.path), ...value}]),
+    });
+    for (const [path, value] of writes) globalThis.recoveryFixture.documents.set(path, value);
+    return result;
+  };
+`
+const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  return specifier === 'firebase/firestore' ? { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true } : nextResolve(specifier, context)
+} })
+const { submitCleaningRecovery, reviewCleaningRecovery } = await import('../src/utils/cleaningRecoveryActions.js')
+hooks.deregister()
+const now = Date.parse('2026-11-02T12:00:00Z')
+const turnKey = '2026-11-01_a'
+const recoveryPath = `groups/home/cleaningRecoveries/${turnKey}`
+
+function fixture(t, finePending = false) {
+  const fine = { id: 'fine', amount: 12, memberId: 'a', memberName: 'Ana', turnKey, date: '2026-11-01', status: 'active', createdAt: new Date(now),
+    zoneLabel: 'Cocina', taskKey: '2026-11-01_kitchen', recoveryPolicy: { enabled: true, extraDays: 2, discountPercent: 50, minimumChecks: [{ id: 'floor', label: 'Barrer y fregar' }] } }
+  const documents = new Map([
+    ['groups/home', { memberIds: ['a', 'b', 'c'], cleaningSettings: { mode: 'manual', activeDays: [], startDate: '2026-11-01', zones: [] } }],
+    ['groups/home/fines/fine', fine],
+    ['groups/home/cleaningTasks/2026-11-01_kitchen', { date: '2026-11-01', slotId: 'kitchen', assignedTo: 'a', status: 'missed', finePending }],
+  ])
+  globalThis.recoveryFixture = {
+    documents, clock: now,
+    snapshot(path) { return { id: path.split('/').at(-1), ref: { path, id: path.split('/').at(-1) }, exists: () => documents.has(path), data: () => structuredClone(documents.get(path)) } },
+  }
+  t.after(() => { delete globalThis.recoveryFixture })
+  return { documents, fine }
+}
+
+test('solicitud y aprobación tardía unánime mantienen la multa original y la tarea missed', async t => {
+  const { documents, fine } = fixture(t)
+  await submitCleaningRecovery({}, 'home', 'a', turnKey, ['fine:floor'], now)
+  assert.equal(documents.get(recoveryPath).status, 'pending')
+  await assert.rejects(submitCleaningRecovery({}, 'home', 'a', turnKey, ['fine:floor'], now), /Ya se ha solicitado/)
+  await assert.rejects(reviewCleaningRecovery({}, 'home', turnKey, 'a', 'Ana', true), /No puedes votar/)
+  globalThis.recoveryFixture.clock = now + 5 * DAY_MS
+  assert.equal(await reviewCleaningRecovery({}, 'home', turnKey, 'b', 'Bea', true), 'pending')
+  assert.equal(await reviewCleaningRecovery({}, 'home', turnKey, 'c', 'Carlos', true), 'approved')
+  const saved = documents.get(recoveryPath)
+  assert.equal(fineNetAmount(attachApprovedRecoveries([fine], [{ id: turnKey, ...saved }])[0]), 6)
+  assert.equal(documents.get('groups/home/fines/fine').amount, 12)
+  assert.equal(documents.get('groups/home/cleaningTasks/2026-11-01_kitchen').status, 'missed')
+  await assert.rejects(reviewCleaningRecovery({}, 'home', turnKey, 'b', 'Bea', true), /resuelta/)
+})
+
+test('una solicitud tardía o con mínimos incompletos no se persiste', async t => {
+  const { documents } = fixture(t)
+  await assert.rejects(submitCleaningRecovery({}, 'home', 'a', turnKey, [], now), /todos los mínimos/)
+  await assert.rejects(submitCleaningRecovery({}, 'home', 'a', turnKey, ['fine:floor'], now + 3 * DAY_MS), /terminado/)
+  assert.equal(documents.has(recoveryPath), false)
+})
+
+test('no se pide recuperación mientras quedan multas por terminar de registrar', async t => {
+  const { documents } = fixture(t, true)
+  await assert.rejects(submitCleaningRecovery({}, 'home', 'a', turnKey, ['fine:floor'], now), /terminen de resolverse/)
+  assert.equal(documents.has(recoveryPath), false)
+})
+
+test('rechazo con motivo y exclusión de miembros que ya no pertenecen al grupo', async t => {
+  const { documents } = fixture(t)
+  await submitCleaningRecovery({}, 'home', 'a', turnKey, ['fine:floor'], now)
+  await assert.rejects(reviewCleaningRecovery({}, 'home', turnKey, 'b', 'Bea', false, ''), /Indica por qué/)
+  documents.get('groups/home').memberIds = ['a', 'c']
+  await assert.rejects(reviewCleaningRecovery({}, 'home', turnKey, 'b', 'Bea', true), /Ya no perteneces/)
+  assert.equal(await reviewCleaningRecovery({}, 'home', turnKey, 'c', 'Carlos', false, 'No se ha fregado'), 'rejected')
+  assert.equal(documents.get(recoveryPath).rejections.c, 'No se ha fregado')
+})

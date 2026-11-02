@@ -1,6 +1,6 @@
 import {
   createContext, useContext, useState,
-  useEffect, useCallback, useRef,
+  useEffect, useCallback, useRef, useMemo,
 } from 'react'
 import { onAuthStateChanged, signOut } from 'firebase/auth'
 import {
@@ -11,6 +11,7 @@ import {
 import { auth, db } from '../config/firebase'
 import { defaultCleaningSettings, isActiveDay, todayStr } from '../utils/calculateCleaningRotation'
 import { defaultRecurringTransactions } from '../utils/recurringTransactions'
+import { attachApprovedRecoveries } from '../utils/cleaningRecovery'
 
 const AppContext = createContext(null)
 
@@ -37,7 +38,9 @@ export function AppProvider({ children }) {
   const [cleaningTasks,    setCleaningTasks]    = useState([])
   const [cleaningActivity, setCleaningActivity] = useState([])
   const [cleaningSettings, setCleaningSettings] = useState(defaultCleaningSettings())
-  const [fines,            setFines]            = useState([])
+  const [storedFines,      setFines]            = useState([])
+  const [cleaningRecoveries, setCleaningRecoveries] = useState([])
+  const fines = useMemo(() => attachApprovedRecoveries(storedFines, cleaningRecoveries), [storedFines, cleaningRecoveries])
   const [recurringTransactions, setRecurringTransactions] = useState(defaultRecurringTransactions())
 
   const [darkMode,  setDarkMode]  = useState(() => localStorage.getItem('theme') !== 'light')
@@ -50,6 +53,7 @@ export function AppProvider({ children }) {
   const unsubCleaningRef = useRef(null)
   const unsubActivityRef = useRef(null)
   const unsubFinesRef    = useRef(null)
+  const unsubRecoveriesRef = useRef(null)
 
   const isAdmin = userProfile?.id != null && groupInfo?.createdBy === userProfile.id
 
@@ -129,6 +133,7 @@ export function AppProvider({ children }) {
     unsubCleaningRef.current?.()
     unsubActivityRef.current?.()
     unsubFinesRef.current?.()
+    unsubRecoveriesRef.current?.()
   }
 
   function resetData() {
@@ -145,6 +150,7 @@ export function AppProvider({ children }) {
     setCleaningActivity([])
     setCleaningSettings(defaultCleaningSettings())
     setFines([])
+    setCleaningRecoveries([])
     setRecurringTransactions(defaultRecurringTransactions())
   }
 
@@ -159,6 +165,7 @@ export function AppProvider({ children }) {
     setCleaningActivity([])
     setCleaningSettings(defaultCleaningSettings())
     setFines([])
+    setCleaningRecoveries([])
     setRecurringTransactions(defaultRecurringTransactions())
   }
 
@@ -210,6 +217,11 @@ export function AppProvider({ children }) {
     unsubFinesRef.current = onSnapshot(
       query(collection(db, 'groups', gId, 'fines'), orderBy('createdAt', 'desc')),
       (snap) => setFines(snap.docs.map(d => ({ id: d.id, ...d.data() })))
+    )
+
+    unsubRecoveriesRef.current = onSnapshot(
+      collection(db, 'groups', gId, 'cleaningRecoveries'),
+      snap => setCleaningRecoveries(snap.docs.map(d => ({ id: d.id, ...d.data() })))
     )
 
   }, [])
@@ -367,7 +379,7 @@ export function AppProvider({ children }) {
     transactions,
     messages,
     categories, groupSettings,
-    cleaningTasks, cleaningActivity, cleaningSettings, fines,
+    cleaningTasks, cleaningActivity, cleaningSettings, fines, cleaningRecoveries,
     recurringTransactions,
     isAdmin,
     loading, error, setError,

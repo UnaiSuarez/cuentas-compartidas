@@ -13,6 +13,8 @@ import CleaningStats from './CleaningStats'
 import CleaningSettingsPanel from './CleaningSettingsPanel'
 import CleaningFinesLog from './CleaningFinesLog'
 import CleaningActivityLog from './CleaningActivityLog'
+import CleaningRecoveryPanel from './CleaningRecoveryPanel'
+import { useCleaningRecovery } from '../../hooks/useCleaningRecovery'
 import { RecurringClaimModal, JustificationModal, HistoricalCleaningModal } from './CleaningActionModals'
 
 const STATUS_LABEL = {
@@ -204,7 +206,8 @@ function SlotCard({ slot, selectedDate, members, isAdmin, myUid, mode, onDone, o
 }
 
 export default function CleaningPage() {
-  const { userProfile, groupMembers, isAdmin, cleaningTasks, cleaningActivity, cleaningSettings, fines } = useApp()
+  const recoveryActions = useCleaningRecovery()
+  const { userProfile, groupMembers, isAdmin, cleaningTasks, cleaningActivity, cleaningSettings, fines, cleaningRecoveries } = useApp()
   const {
     tasksByKey, markDone, claimSlot, claimRecurring, addHistoricalCleaning, assignSlot, unassignSlot, undoMissed, disputeMark,
     reopenSlot, submitJustification, voteJustification, toggleChecklistItem,
@@ -382,6 +385,8 @@ export default function CleaningPage() {
         )}
       </div>
 
+      <CleaningRecoveryPanel fines={fines} recoveries={cleaningRecoveries} members={groupMembers} myUid={userProfile?.id}
+        onSubmit={recoveryActions.submit} onReview={recoveryActions.review} submitting={recoveryActions.submitting} error={recoveryActions.error}/>
       <CleaningFinesLog fines={fines}/>
 
       <CleaningActivityLog activity={cleaningActivity} members={groupMembers}/>

@@ -2,8 +2,10 @@
 
 Aplicación web de gestión de gastos e ingresos compartidos para grupos pequeños (familia, piso, amigos). Cada grupo tiene su propio fondo colectivo, chat en tiempo real y cálculo automático de quién debe a quién.
 
-**Stack:** React 18 + Vite + Tailwind CSS + Firebase (Auth + Firestore) + Vercel  
-**Versión:** 2.1
+**Stack:** React 19 + Vite 8 + Tailwind CSS 4 + Firebase 12 (Auth + Firestore) + Vercel
+**Estado revisado:** 2 de noviembre de 2026, código base `98a2d23`.
+
+La revisión local, comprobaciones y problemas pendientes están en [Revisión del repositorio](docs/REVISION_REPOSITORIO_2026-11-02.md). La compilación pasa; el lint tiene errores pendientes. Esto no acredita el estado de producción.
 
 ---
 
@@ -11,13 +13,19 @@ Aplicación web de gestión de gastos e ingresos compartidos para grupos pequeñ
 
 - **Múltiples salas** — un usuario puede crear o unirse a varias salas; selector de sala activa
 - **Rol de administrador** — el creador puede expulsar miembros, renombrar la sala y editar categorías; se transfiere automáticamente al abandonar
-- **Transacciones con 3 modos** — Gasto individual (alguien adelanta el dinero), Ingreso y Gasto Común (sale del fondo colectivo, nadie adelanta)
+- **Transacciones** — ingresos al fondo, gastos internos individuales/comunes y gastos externos adelantados del bolsillo de un miembro
 - **Saldos en tiempo real** — Firebase onSnapshot sincroniza al instante en todos los dispositivos
-- **Pagos óptimos** — algoritmo greedy O(n log n) estilo Tricount que minimiza el número de transferencias
-- **Desglose de saldo** — panel "¿Por qué tengo este saldo?" que explica la posición colectiva + deudas individuales de cada miembro
+- **Transferencias sugeridas** — algoritmo greedy para compensar saldos positivos y negativos; no garantiza el mínimo global de transferencias
+- **Desglose de saldo** — panel "¿Por qué tengo este saldo?" que explica aportaciones, parte en gastos y multas de cada miembro
 - **Categorías editables** — cada sala puede personalizar sus categorías con icono y monto sugerido
-- **Chat interno** — historial completo sin límite, mensajes de sistema automáticos al confirmar pagos
+- **Chat interno** — historial completo sin límite, mensajes de sistema asociados a operaciones de la sala
 - **Estadísticas con toggle** — gráficos de mis datos vs. del grupo (pie, barras, línea temporal)
+- **Limpieza compartida** — calendario por zonas, turnos automáticos/manuales, checklists, justificantes con revisión, multas e historial
+- **Multas por check pendiente** — precio base configurable, aumento por reincidencia sumando o multiplicando y reinicio tras completar el turno. Racha global por persona, entre todas las zonas. [Funcionamiento y despliegue](docs/MULTAS_POR_CHECK.md).
+- **Recuperación parcial** — mínimos pendientes realizados en 2 días extra y reducción del 50 % por defecto, configurables. Requiere aprobación de los demás; conserva multa original y racha. [Detalles](docs/RECUPERACION_MULTAS.md).
+- **Operaciones recurrentes** — plantillas mensuales de ingresos y gastos, generadas por el cron externo
+- **Notificaciones** — Web Push y Telegram; compatibilidad de envío a tokens Expo de una app companion
+- **Importación Excel** — asistente para convertir hojas de cálculo en transacciones
 - **Exportación** — Excel (.xlsx), PDF y CSV desde la lista de transacciones
 - **18 avatares SVG** con animaciones nativas y 3 estados (normal, feliz, triste) según saldo
 - **Dark/Light mode** persistido en localStorage
@@ -32,7 +40,7 @@ Aplicación web de gestión de gastos e ingresos compartidos para grupos pequeñ
 ```bash
 git clone https://github.com/UnaiSuarez/cuentas-compartidas.git
 cd cuentas-compartidas
-npm install
+npm ci
 ```
 
 ### 2. Crear proyecto Firebase
@@ -64,81 +72,19 @@ VITE_FIREBASE_APP_ID=1:123456789:web:abc123
 
 ### 4. Reglas de Firestore
 
-En Firebase Console → Firestore → Reglas, pega el contenido del archivo `firestore.rules` del repositorio (o copia esto):
+La fuente de verdad es [`firestore.rules`](firestore.rules). Publica ese archivo completo desde Firebase Console → Firestore → Reglas. No uses copias antiguas de las reglas: faltan permisos y colecciones de limpieza, recurrentes y Telegram.
 
-```
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
+Los permisos pendientes detectados en esta revisión se describen en [el informe](docs/REVISION_REPOSITORIO_2026-11-02.md); comprueba las reglas desplegadas antes de atribuirles el mismo comportamiento.
 
-    match /users/{uid} {
-      allow read:  if request.auth != null;
-      allow write: if request.auth != null && request.auth.uid == uid;
-    }
+### 5. Índices Firestore
 
-    match /groups/{groupId} {
-
-      function isMember() {
-        return request.auth != null
-            && request.auth.uid in resource.data.memberIds;
-      }
-
-      // Cualquier usuario autenticado puede leer grupos (necesario para buscar
-      // por código al unirse).
-      allow read: if request.auth != null;
-
-      // Solo usuarios autenticados pueden crear un grupo, y deben incluirse
-      // a sí mismos como primer miembro.
-      allow create: if request.auth != null
-                   && request.auth.uid in request.resource.data.memberIds;
-
-      // Miembros pueden actualizar el grupo (configuración, categorías, etc.)
-      // También se permite la operación de unirse: añadir el propio uid a
-      // memberIds sin modificar ningún otro campo sensible.
-      allow update: if isMember()
-                   || (
-                     request.auth != null
-                     && request.auth.uid in request.resource.data.memberIds
-                     && request.resource.data.diff(resource.data)
-                                            .affectedKeys()
-                                            .hasOnly(['memberIds', 'updatedAt'])
-                   );
-
-      // Solo el creador puede eliminar el grupo.
-      allow delete: if request.auth != null
-                   && request.auth.uid == resource.data.createdBy;
-
-      match /transactions/{txId} {
-        allow read, write: if request.auth != null
-          && request.auth.uid in
-             get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
-      }
-
-      match /messages/{msgId} {
-        allow read, write: if request.auth != null
-          && request.auth.uid in
-             get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
-      }
-
-      match /payments/{payId} {
-        allow read, write: if request.auth != null
-          && request.auth.uid in
-             get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
-      }
-    }
-  }
-}
-```
-
-### 5. Índice compuesto en Firestore (obligatorio)
-
-En Firebase Console → Firestore → Índices → Añadir índice:
+El flujo antiguo de pagos confirmados utilizaba este índice:
 
 | Colección | Campo 1 | Campo 2 | Scope |
 |-----------|---------|---------|-------|
 | `payments` | `status` ASC | `createdAt` DESC | Collection |
 
-> Sin este índice, la consulta de pagos pendientes lanza un error en la consola con un enlace directo para crearlo con un clic.
+> El cliente actual no consulta `payments`; se conserva como referencia para consumidores antiguos. Atiende los enlaces de creación de índices que produzcan las consultas activas.
 
 ### 6. Dominio autorizado en Firebase Auth
 
@@ -180,18 +126,13 @@ npm run dev
 
 ### `Missing or insufficient permissions` al crear o unirse a una sala
 
-**Causa:** las reglas de Firestore en la consola son antiguas y no permiten que un usuario no-miembro lea grupos por código, o no puede añadirse a sí mismo a `memberIds`.
-
-**Solución:** copia las reglas del punto 4 de este README en Firebase Console → Firestore → Reglas y publica.
-
-Las reglas correctas permiten:
-- Cualquier usuario autenticado puede **leer** grupos (necesario para buscar por código al unirse)
-- Un usuario puede **añadirse** a sí mismo a `memberIds` si solo modifica ese campo y `updatedAt`
-- Solo miembros pueden leer/escribir en las subcollecciones (transactions, messages, payments)
+Compara las reglas publicadas con `firestore.rules` e identifica la operación rechazada. El flujo actual guarda grupo y perfil juntos antes de leer perfiles ajenos, mediante `src/utils/joinGroup.js`; un fallo de notificaciones posterior no impide la unión. La versión local está verificada con una cuenta sin salas. Las reglas nuevas se publicaron el 2 de noviembre de 2026; la web desplegada necesita incluir también esta corrección.
 
 ---
 
 ### Error de índice en la consola de navegador (payments)
+
+Esta consulta corresponde al flujo antiguo; el cliente actual ya no se suscribe a `payments`.
 
 **Causa:** Firestore necesita un índice compuesto para la consulta `where status == 'pending' orderBy createdAt`.
 
@@ -244,7 +185,7 @@ src/
 ├── hooks/
 │   ├── useAuth.js           # Auth + grupos (create, join, leave, removeMember)
 │   ├── useChat.js           # CRUD mensajes
-│   ├── useSettlement.js     # Cálculo y confirmación de liquidaciones
+│   ├── useSettlement.js     # Resumen de saldos y transferencias sugeridas
 │   ├── useTransactions.js   # CRUD transacciones
 │   └── useUsers.js          # Carga de perfiles
 └── utils/
@@ -257,35 +198,37 @@ src/
 
 ## Cómo funciona el cálculo de deudas
 
-El algoritmo es greedy O(n log n), equivalente al de Tricount/Splitwise:
+La fuente de verdad es `src/utils/calculateSettlement.js`.
 
-1. Calcula el **saldo neto** de cada persona = lo que aportó − lo que le corresponde pagar
-2. Separa **acreedores** (saldo > 0) y **deudores** (saldo < 0), los ordena de mayor a menor
-3. En cada iteración: el mayor deudor paga al mayor acreedor el mínimo de ambas cantidades
-4. Minimiza el número total de transferencias
+| Operación | Efecto personal | Efecto en el fondo |
+|-----------|----------------|-------------------|
+| Ingreso | Acredita al aportante | Aumenta |
+| Gasto interno individual o común | Debita la parte de cada participante; el pagador es informativo | Disminuye |
+| Gasto externo (`external`) | Acredita al pagador y debita participantes | No cambia |
+| Multa activa | Reduce saldo del sancionado | Se muestra en un fondo de multas separado |
 
-### Modos de pago
+El desglose personal es `contributed − expenseShare − fines`; `paidAsProxy` informa quién pagó físicamente. Con miembros y participantes completos, sin multas, la suma de saldos coincide con el fondo; con multas activas únicas, equivale al fondo menos esas multas. Las bajas y datos antiguos requieren revisar los participantes conservados.
 
-| Modo | `paidBy` | Efecto en balances |
-|------|----------|-------------------|
-| Individual | UID del pagador | El pagador recibe crédito; los participantes se debitan su parte |
-| Ingreso | UID del aportante | Solo el aportante recibe crédito |
-| Común | `'common'` | Nadie recibe crédito; el fondo colectivo se debita; participantes se debitan su parte |
-
-### Saldo colectivo
-
-`saldoColectivo = totalIngresos − totalGastosComunes`
-
-Los gastos individuales son zero-sum (el crédito del pagador cancela exactamente las deudas de los participantes), así que no afectan al fondo colectivo. La suma de todos los saldos personales siempre es igual al saldo colectivo.
+El algoritmo greedy sugiere transferencias entre deudores y acreedores. Si sobra saldo positivo o negativo, queda una posición colectiva sin compensar. El cliente actual no usa confirmaciones en `payments`.
 
 ---
 
 ## Seguridad
 
 - Contraseñas gestionadas por Firebase Auth (almacenamiento seguro, nunca en texto plano)
-- Reglas de Firestore: solo miembros del grupo acceden a sus datos; cada usuario solo escribe su propio documento
+- Reglas de Firestore: cada usuario escribe su propio perfil; las subcolecciones del grupo requieren pertenencia, con permisos adicionales para la cuenta del cron. Los documentos de grupos son legibles por usuarios autenticados. Hay restricciones de admin pendientes de reforzar (ver informe).
 - Variables de entorno nunca en el repositorio (`.gitignore` incluye `.env*`)
 - Las Firebase API keys que van al cliente son públicas por diseño (su seguridad depende de las reglas de Firestore, no de mantenerlas secretas)
 
 ---
 
+
+## Servicios adicionales y verificación
+
+- `api/send-push.js`: envío Web Push con token Firebase y claves VAPID.
+- `api/send-telegram.js` y `api/telegram-webhook.js`: envío y vinculación de Telegram.
+- `api/daily-reminders.js`: endpoint para un cron externo, genera recurrentes y procesa limpieza y avisos de saldo. El repositorio no programa su ejecución en Vercel.
+- Variables públicas/privadas de notificaciones: ver `.env.example`. El cron requiere además `CRON_SECRET`, `CRON_SERVICE_EMAIL` y `CRON_SERVICE_PASSWORD` en servidor. Su usuario debe coincidir con el UID autorizado en `firestore.rules`. Nunca uses prefijo `VITE_` para secretos del servidor.
+- `npm run build` compila; `npm run lint` comprueba calidad; `npm test` ejecuta las regresiones del cron con Firebase en memoria y sin envíos reales (probado con Node 24).
+- El acceso pasa por `NotificationGate`: en navegadores compatibles se exige conceder permiso; denegarlo bloquea la entrada.
+- El manual y documento técnico v2.1, incluidos sus PDF, son material histórico y no reflejan todas las funcionalidades actuales.

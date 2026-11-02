@@ -43,13 +43,13 @@ export default function CleaningReminderCard() {
     ? 'Hoy'
     : format(new Date(`${nextDate}T00:00:00`), "EEEE d 'de' MMMM", { locale: es })
 
-  const whoText = nextSlots
-    .map(s => (s.assignedTo === userProfile?.id ? 'ti' : nameOf(s.assignedTo) || 'nadie (sin asignar)'))
+  const whoText = [...new Set(nextSlots.map(s => s.assignedTo))]
+    .map(uid => (uid === userProfile?.id ? 'ti' : nameOf(uid) || 'nadie (sin asignar)'))
     .join(', ')
 
-  const myUpcoming = pendingSlots
+  const myUpcoming = [...new Set(pendingSlots
     .filter(s => s.assignedTo === userProfile?.id)
-    .map(s => s.date)
+    .map(s => s.date))]
 
   return (
     <Link

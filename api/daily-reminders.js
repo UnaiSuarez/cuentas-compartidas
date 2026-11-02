@@ -51,14 +51,16 @@
 import { initializeApp, getApps } from 'firebase/app'
 import { getAuth, signInWithEmailAndPassword } from 'firebase/auth'
 import {
-  getFirestore, collection, getDocs, query, where,
-  doc, getDoc, setDoc, updateDoc, addDoc, runTransaction, serverTimestamp, Timestamp,
+  getFirestore, collection, getDocs,
+  doc, getDoc, setDoc, addDoc, runTransaction, serverTimestamp, Timestamp,
 } from 'firebase/firestore'
 import { addDays, format, differenceInCalendarDays } from 'date-fns'
 import { defaultCleaningSettings, buildCalendarDays, taskKeyOf } from '../src/utils/calculateCleaningRotation.js'
-import { activeFinesForTask } from '../src/utils/cleaningFines.js'
+import { activeFinesForTask, activeUniqueFines, nextCleaningFineId } from '../src/utils/cleaningFines.js'
 import { defaultRecurringTransactions, recurringTxKeyOf } from '../src/utils/recurringTransactions.js'
 import { calculateBalances } from '../src/utils/calculateSettlement.js'
+import { cleaningFineSnapshot, checklistItemsForSlot } from '../src/utils/cleaningPenalty.js'
+import { attachApprovedRecoveries } from '../src/utils/cleaningRecovery.js'
 
 const firebaseConfig = {
   apiKey:            process.env.VITE_FIREBASE_API_KEY,
@@ -106,12 +108,9 @@ async function loadMembers(db, memberIds) {
   return members.filter(Boolean)
 }
 
-/** Todas las tareas guardadas de un grupo en un rango de fechas, indexadas por taskKey. Una sola query de rango. */
-async function loadTasksInWindow(db, groupId, fromKey, toKey) {
-  const snap = await getDocs(query(
-    collection(db, 'groups', groupId, 'cleaningTasks'),
-    where('date', '>=', fromKey), where('date', '<=', toKey),
-  ))
+/** Historial completo: una racha puede empezar antes de la ventana de detección. */
+async function loadTasks(db, groupId) {
+  const snap = await getDocs(collection(db, 'groups', groupId, 'cleaningTasks'))
   const map = {}
   snap.forEach(d => { map[taskKeyOf(d.data().date, d.data().slotId)] = d.data() })
   return map
@@ -193,38 +192,70 @@ async function detectMissedForGroup(db, groupId, settings, members, tasksByKey, 
       const overdue = daysLate > graceDays && slot.status === 'pending' && slot.assignedTo
       const expiredJustification = slot.status === 'justification_pending'
         && slot.task?.justification?.deadline && slot.task.justification.deadline < todayKey
-      if (!overdue && !expiredJustification) continue
+      const retryFine = slot.status === 'missed' && slot.task?.finePending && settings.penalty?.fine
+      if (!overdue && !expiredJustification && !retryFine) continue
 
       const ref = doc(db, 'groups', groupId, 'cleaningTasks', slot.taskKey)
-      const wasMarked = await runTransaction(db, async tx => {
+      const missedTask = await runTransaction(db, async tx => {
         const snap = await tx.get(ref)
         const current = snap.exists() ? snap.data() : null
-        if (['done', 'missed', 'excused'].includes(current?.status)) return false
-        tx.set(ref, {
+        if (current?.status === 'missed') return current.finePending ? current : false
+        if (['done', 'excused'].includes(current?.status)) return false
+        const patch = {
           date: slot.date, slotId: slot.slotId, zoneId: slot.zoneId, zoneLabel: slot.zoneLabel,
           assignedTo: slot.assignedTo, status: 'missed', source: current?.source || 'auto',
           missedAt: serverTimestamp(),
+          checklistItems: checklistItemsForSlot({ ...slot, task: current }, settings),
+          finePending: !!settings.penalty?.fine,
           ...(current ? {} : { createdAt: serverTimestamp() }),
-        }, { merge: true })
-        return true
+        }
+        tx.set(ref, patch, { merge: true })
+        return { ...current, ...patch }
       })
-      if (!wasMarked) continue
+      if (!missedTask) continue
 
-      tasksByKey[slot.taskKey] = { ...(tasksByKey[slot.taskKey] || {}), status: 'missed' }
+      tasksByKey[slot.taskKey] = missedTask
       const member = members.find(m => m.id === slot.assignedTo)
 
       if (settings.penalty?.fine) {
         const [existingFine] = activeFinesForTask(fines, slot.taskKey)
         if (!existingFine) {
-          const fineRef = doc(db, 'groups', groupId, 'fines', slot.taskKey)
-          const amount = Number(settings.penalty.fineAmount) || 0
-          await setDoc(fineRef, {
+          const fineRef = doc(db, 'groups', groupId, 'fines', nextCleaningFineId(slot.taskKey, fines))
+          const breakdown = cleaningFineSnapshot(slot, slot.assignedTo, settings, members, tasksByKey, todayKey, fines)
+          if (!breakdown || breakdown.amount <= 0) {
+            await runTransaction(db, async tx => {
+              const task = await tx.get(ref)
+              if (task.exists() && task.data().status === 'missed') tx.update(ref, { finePending: false })
+            })
+            continue
+          }
+          const fine = {
+            ...breakdown,
             memberId: slot.assignedTo, memberName: member?.name || 'Alguien',
-            amount, zoneLabel: slot.zoneLabel, date: slot.date, taskKey: slot.taskKey,
+            zoneLabel: slot.zoneLabel, date: slot.date,
             status: 'active', createdAt: serverTimestamp(),
+          }
+          const savedFine = await runTransaction(db, async tx => {
+            const existing = await tx.get(fineRef)
+            const task = await tx.get(ref)
+            if (!task.exists() || task.data().status !== 'missed' || task.data().assignedTo !== slot.assignedTo) return null
+            if (existing.exists()) {
+              tx.update(ref, { fineId: fineRef.id, finePending: false })
+              return existing.data()
+            }
+            tx.set(fineRef, fine)
+            tx.update(ref, { fineId: fineRef.id, finePending: false })
+            return fine
           })
-          await updateDoc(ref, { fineId: fineRef.id })
-          newlyFined.push({ memberId: slot.assignedTo, memberName: member?.name, amount, zoneLabel: slot.zoneLabel, date: slot.date })
+          if (!savedFine) continue
+          // El saldo de este mismo pase también debe incluir la multa recién guardada.
+          fines.push({ id: fineRef.id, ...savedFine })
+          newlyFined.push({ memberId: slot.assignedTo, memberName: member?.name, amount: savedFine.amount, zoneLabel: slot.zoneLabel, date: slot.date })
+        } else {
+          await runTransaction(db, async tx => {
+            const task = await tx.get(ref)
+            if (task.exists() && task.data().status === 'missed') tx.update(ref, { fineId: existingFine.id, finePending: false })
+          })
         }
       }
 
@@ -331,8 +362,6 @@ export default async function handler(req, res) {
   const now         = new Date()
   const todayKey    = format(now, 'yyyy-MM-dd')
   const tomorrowKey = format(addDays(now, 1), 'yyyy-MM-dd')
-  const fromKey     = format(addDays(now, -CHECK_WINDOW_PAST), 'yyyy-MM-dd')
-  const toKey       = format(addDays(now, HORIZON_FORWARD), 'yyyy-MM-dd')
 
   let notified = 0
   let missedDetected = 0
@@ -360,7 +389,7 @@ export default async function handler(req, res) {
       let allDays = [], graceByMember = {}, newlyFinedByMember = {}
 
       if (cleaningOn) {
-        const tasksByKey = await loadTasksInWindow(db, groupId, fromKey, toKey)
+        const tasksByKey = await loadTasks(db, groupId)
         const newlyFined = await detectMissedForGroup(db, groupId, settings, members, tasksByKey, fines, todayKey)
         missedDetected += newlyFined.length
 
@@ -379,7 +408,9 @@ export default async function handler(req, res) {
       // que hace el cliente, para que el cálculo sea correcto ──
       const txSnap          = await getDocs(collection(db, 'groups', groupId, 'transactions'))
       const allTransactions = txSnap.docs.map(d => d.data())
-      const balances        = calculateBalances(allTransactions, members, fines)
+      const recoveriesSnap = await getDocs(collection(db, 'groups', groupId, 'cleaningRecoveries'))
+      const recoveries = recoveriesSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+      const balances = calculateBalances(allTransactions, members, activeUniqueFines(attachApprovedRecoveries(fines, recoveries)))
 
       // ── Resumen por persona (limpieza + saldo, un único aviso) ──
       for (const member of members) {

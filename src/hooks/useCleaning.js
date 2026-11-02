@@ -10,7 +10,7 @@
 import { useState, useCallback } from 'react'
 import {
   doc, setDoc, updateDoc, deleteField,
-  collection, addDoc, serverTimestamp,
+  collection, addDoc, getDocs, serverTimestamp,
   runTransaction, writeBatch,
 } from 'firebase/firestore'
 import { addDays, getISODay, differenceInCalendarDays } from 'date-fns'
@@ -20,7 +20,8 @@ import { useChat } from './useChat'
 import {
   autoAssignee, buildCalendarDays, taskKeyOf, todayStr, dateStr, slotsForDate,
 } from '../utils/calculateCleaningRotation'
-import { activeFinesForTask } from '../utils/cleaningFines'
+import { activeFinesForTask, nextCleaningFineId } from '../utils/cleaningFines'
+import { cleaningFineSnapshot, checklistItemsForSlot } from '../utils/cleaningPenalty'
 import {
   notifyCleaningAssigned,
   notifyCleaningMissed, notifyCleaningUnassigned, notifyCleaningJustification,
@@ -88,6 +89,7 @@ export function useCleaning() {
         doneBy: userProfile.id,
         doneAt: serverTimestamp(),
         source: existing?.source || 'auto',
+        checklistItems: checklistItemsForSlot({ ...slot, task: existing }, cleaningSettings),
         ...(storedTask ? {} : { createdAt: serverTimestamp() }),
       }, { merge: true })
       await recordActivity({
@@ -126,8 +128,10 @@ export function useCleaning() {
       await setDoc(taskRef(taskKey), {
         date, slotId: slot.slotId, zoneId: slot.zoneId, zoneLabel: slot.zoneLabel,
         assignedTo, status, source: status === 'pending' ? 'extra' : 'historical', createdAt: serverTimestamp(),
+        checklistItems: checklistItemsForSlot(slot, cleaningSettings),
         ...(status === 'done'   ? { doneBy: userProfile.id, doneAt: serverTimestamp() } : {}),
         ...(status === 'missed' ? { missedAt: serverTimestamp() } : {}),
+        ...(status === 'missed' ? { finePending: !!cleaningSettings.penalty?.fine } : {}),
       }, { merge: true })
       if (status === 'missed') {
         await applyMissedPenalty({ ...slot, taskKey, date, assignedTo }, assignedTo, 'historical_missed')
@@ -161,6 +165,7 @@ export function useCleaning() {
         assignedTo: userProfile.id,
         status: 'pending',
         source: 'signup',
+        checklistItems: checklistItemsForSlot(slot, cleaningSettings),
         assignmentCleared: deleteField(),
         createdAt: serverTimestamp(),
       }, { merge: true })
@@ -202,6 +207,7 @@ export function useCleaning() {
         batch.set(taskRef(taskKey), {
           date, slotId: slot.slotId, zoneId: slot.zoneId, zoneLabel: slot.zoneLabel,
           assignedTo: userProfile.id, status: 'pending', source: 'recurring', assignmentCleared: deleteField(), createdAt: serverTimestamp(),
+          checklistItems: checklistItemsForSlot({ ...slot, task: tasksByKey[taskKey] }, cleaningSettings),
         }, { merge: true })
         batch.set(doc(collection(db, 'groups', groupId, 'cleaningActivity')), {
           taskKey, date, zoneLabel: slot.zoneLabel, zoneId: slot.zoneId,
@@ -238,6 +244,7 @@ export function useCleaning() {
         assignedTo: targetUid,
         status: existing?.status || 'pending',
         source: existing?.source || 'admin',
+        checklistItems: checklistItemsForSlot({ ...slot, task: existing }, cleaningSettings),
         assignmentCleared: deleteField(),
         ...(storedTask ? {} : { createdAt: serverTimestamp() }),
       }, { merge: true })
@@ -248,6 +255,7 @@ export function useCleaning() {
           await updateDoc(doc(db, 'groups', groupId, 'fines', fine.id), {
             memberId: targetUid,
             memberName: target?.name || 'Alguien',
+            ...(fine.policyVersion === 2 ? { turnKey: `${slot.date}_${targetUid}` } : {}),
             reassignedAt: serverTimestamp(),
             reassignedBy: userProfile?.id || null,
           })
@@ -329,11 +337,13 @@ export function useCleaning() {
           throw new Error('Esta zona ya no está pendiente.')
         }
 
+        const checklistItems = checklistItemsForSlot({ ...slot, task: current }, cleaningSettings)
+        if (!checklistItems.some(item => item.id === itemId)) throw new Error('Este check ya no forma parte del turno. Actualiza el calendario.')
         const checklist = { ...(current?.checklist || {}) }
         checklist[itemId] = checked
           ? { checked: true, checkedBy: userProfile.id, checkedAt: serverTimestamp() }
           : { checked: false }
-        const allChecked = (slot.checklist || []).every(item => checklist[item.id]?.checked)
+        const allChecked = checklistItems.length > 0 && checklistItems.every(item => checklist[item.id]?.checked)
 
         tx.set(ref, {
           date: slot.date, slotId: slot.slotId, zoneId: slot.zoneId, zoneLabel: slot.zoneLabel,
@@ -341,6 +351,7 @@ export function useCleaning() {
           source: current?.source || 'auto',
           status: current?.status || 'pending',
           checklist,
+          checklistItems,
           ...(current ? {} : { createdAt: serverTimestamp() }),
           ...(allChecked ? { status: 'done', doneBy: userProfile.id, doneAt: serverTimestamp() } : {}),
         }, { merge: true })
@@ -367,25 +378,50 @@ export function useCleaning() {
     const label = `${slot.zoneLabel} (${slot.date})`
 
     if (cleaningSettings.penalty?.fine) {
-      const [existingFine, ...duplicates] = activeFinesForTask(fines, slot.taskKey)
+      // El historial persistido evita usar el estado previo del listener si
+      // este mismo pase acaba de completar/multar otras tareas.
+      const [tasksSnap, finesSnap] = await Promise.all([
+        getDocs(collection(db, 'groups', groupId, 'cleaningTasks')),
+        getDocs(collection(db, 'groups', groupId, 'fines')),
+      ])
+      const history = Object.fromEntries(tasksSnap.docs.map(d => {
+        const task = d.data()
+        return [taskKeyOf(task.date, task.slotId), task]
+      }))
+      const savedFines = finesSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+      const [existingFine, ...duplicates] = activeFinesForTask(savedFines, slot.taskKey)
       const fineRef = existingFine
         ? doc(db, 'groups', groupId, 'fines', existingFine.id)
-        : doc(db, 'groups', groupId, 'fines', slot.taskKey)
+        : doc(db, 'groups', groupId, 'fines', nextCleaningFineId(slot.taskKey, savedFines))
 
       if (existingFine) {
         await updateDoc(fineRef, {
           memberId: assignedUid,
           memberName: missedMember?.name || 'Alguien',
+          ...(existingFine.policyVersion === 2 ? { turnKey: `${slot.date}_${assignedUid}` } : {}),
         })
       } else {
-        await setDoc(fineRef, {
-          memberId: assignedUid, memberName: missedMember?.name || 'Alguien',
-          amount: Number(cleaningSettings.penalty.fineAmount) || 0,
-          zoneLabel: slot.zoneLabel, date: slot.date, taskKey: slot.taskKey,
-          status: 'active', createdAt: serverTimestamp(),
+        await runTransaction(db, async tx => {
+          const [fineSnap, taskSnap] = await Promise.all([tx.get(fineRef), tx.get(taskRef(slot.taskKey))])
+          if (fineSnap.exists() && fineSnap.data().status !== 'reversed') return
+          const currentTask = taskSnap.exists() ? taskSnap.data() : null
+          if (!currentTask || currentTask.status !== 'missed' || currentTask.assignedTo !== assignedUid) return
+          const breakdown = cleaningFineSnapshot(slot, assignedUid, cleaningSettings, groupMembers,
+            { ...history, [slot.taskKey]: currentTask }, todayStr(), savedFines)
+          if (!breakdown || breakdown.amount <= 0) {
+            tx.update(taskRef(slot.taskKey), { finePending: false })
+            return
+          }
+          tx.set(fineRef, {
+            ...breakdown,
+            memberId: assignedUid, memberName: missedMember?.name || 'Alguien',
+            zoneLabel: slot.zoneLabel, date: slot.date,
+            status: 'active', createdAt: serverTimestamp(),
+          })
+          tx.update(taskRef(slot.taskKey), { fineId: fineRef.id, finePending: false })
         })
       }
-      await updateDoc(taskRef(slot.taskKey), { fineId: fineRef.id })
+      if (existingFine) await updateDoc(taskRef(slot.taskKey), { fineId: fineRef.id, finePending: false })
       await Promise.all(duplicates.map(duplicate => updateDoc(doc(db, 'groups', groupId, 'fines', duplicate.id), {
         status: 'reversed',
         reversedAt: serverTimestamp(),
@@ -421,6 +457,8 @@ export function useCleaning() {
         status: 'missed',
         source: current?.source || 'auto',
         missedAt: serverTimestamp(),
+        finePending: !!cleaningSettings.penalty?.fine,
+        checklistItems: checklistItemsForSlot({ ...slot, task: current }, cleaningSettings),
         ...(current ? {} : { createdAt: serverTimestamp() }),
       }, { merge: true })
 
@@ -442,6 +480,7 @@ export function useCleaning() {
       await setDoc(taskRef(slot.taskKey), {
         date: slot.date, slotId: slot.slotId, zoneId: slot.zoneId, zoneLabel: slot.zoneLabel,
         assignedTo: slot.assignedTo, status: 'justification_pending', source: slot.task?.source || 'auto',
+        checklistItems: checklistItemsForSlot(slot, cleaningSettings),
         fineId: deleteField(),
         justification: {
           reason: reason.trim(), submittedBy: userProfile.id, submittedByName: userProfile.name,
@@ -487,7 +526,10 @@ export function useCleaning() {
         const rejections = { ...(justification.rejections || {}), ...(!approved ? { [userProfile.id]: userProfile.name } : {}) }
         const patch = { 'justification.approvals': approvals, 'justification.rejections': rejections }
         if (!justification.requiredVoterIds) patch['justification.requiredVoterIds'] = voters
-        if (!approved) patch.status = 'missed'
+        if (!approved) {
+          patch.status = 'missed'
+          patch.finePending = !!cleaningSettings.penalty?.fine
+        }
         if (approved && voters.every(uid => approvals[uid])) {
           patch.status = 'excused'
           patch.excusedAt = serverTimestamp()
@@ -638,6 +680,8 @@ export function useCleaning() {
       for (const slot of day.slots) {
         if (daysLate > graceDays && slot.status === 'pending' && slot.assignedTo) {
           await handleMissed(slot)
+        } else if (slot.status === 'missed' && slot.task?.finePending && cleaningSettings.penalty?.fine) {
+          await applyMissedPenalty(slot, slot.assignedTo)
         } else if (
           slot.status === 'justification_pending' && slot.task?.justification?.deadline &&
           slot.task.justification.deadline < today

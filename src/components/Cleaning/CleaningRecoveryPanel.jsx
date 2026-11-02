@@ -1,0 +1,107 @@
+import { useState, useEffect } from 'react'
+import { Check, ThumbsUp, ThumbsDown, Clock } from 'lucide-react'
+import { formatCurrency, formatDate } from '../../utils/formatters'
+import { activeUniqueFines } from '../../utils/cleaningFines'
+import { recoveryBasis, timestampMillis } from '../../utils/cleaningRecovery'
+
+export default function CleaningRecoveryPanel({ fines, recoveries, members, myUid, onSubmit, onReview, submitting, error }) {
+  const [confirmed, setConfirmed] = useState({})
+  const [reasons, setReasons] = useState({})
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [])
+  const groups = new Map()
+  activeUniqueFines(fines).forEach(fine => {
+    if (!fine.turnKey || !fine.recoveryPolicy?.enabled) return
+    groups.set(fine.turnKey, [...(groups.get(fine.turnKey) || []), fine])
+  })
+  const candidates = [...groups.values()].map(recoveryBasis).filter(Boolean)
+  const candidateKeys = new Set(candidates.map(candidate => candidate.turnKey))
+  const rows = [...candidates, ...recoveries.filter(recovery => !candidateKeys.has(recovery.turnKey))]
+    .sort((a, b) => b.date.localeCompare(a.date))
+  if (!rows.length) return null
+  const nameOf = id => members.find(member => member.id === id)?.name || 'Miembro que debe revisar'
+  return (
+    <section className="glass rounded-2xl p-5 space-y-4" aria-label="Recuperación parcial de multas">
+      <div>
+        <h3 className="text-white font-semibold text-sm">Recuperar parte de una multa</h3>
+        <p className="text-xs text-slate-300 mt-1">Haz los mínimos a tiempo y pide que los demás los comprueben. Hasta que todos aprueben se mantiene la multa completa. La recuperación no reinicia la racha.</p>
+      </div>
+      {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+      <div className="divide-y divide-slate-700">
+        {rows.map(basis => {
+          const recovery = recoveries.find(item => item.turnKey === basis.turnKey)
+          const mine = basis.memberId === myUid
+          const expired = now > (basis.deadlineMillis ?? timestampMillis(basis.deadlineAt))
+          const keys = confirmed[basis.turnKey] || []
+          const canVote = recovery?.status === 'pending' && recovery.requiredVoterIds.includes(myUid)
+            && !recovery.approvals[myUid] && !recovery.rejections[myUid]
+          const waitingFor = recovery?.requiredVoterIds.filter(id => !recovery.approvals[id]) || []
+          const statusText = recovery?.status === 'approved' ? 'Recuperación aprobada'
+            : recovery?.status === 'rejected' ? 'Recuperación rechazada'
+              : recovery ? 'Pendiente de revisión' : expired ? 'Plazo de recuperación terminado' : 'Recuperación disponible'
+          return (
+            <div key={basis.turnKey} className="py-4 space-y-3">
+              <div className="flex flex-wrap justify-between gap-2 text-sm">
+                <p className="text-white font-medium">{basis.memberName} · turno del {formatDate(new Date(`${basis.date}T12:00:00`))}</p>
+                <span className={recovery?.status === 'approved' ? 'text-emerald-300' : 'text-amber-300'}>{statusText}</span>
+              </div>
+              <p className="text-xs text-slate-300">{recovery?.status === 'rejected'
+                ? `Multa original: ${formatCurrency(basis.originalTotal)}. Descuento solicitado: ${formatCurrency(basis.discountTotal)}, no aplicado. Importe final: ${formatCurrency(basis.originalTotal)}.`
+                : `Multa original: ${formatCurrency(basis.originalTotal)} · reducción ${recovery?.status === 'approved' ? 'aprobada' : 'posible'}: ${formatCurrency(basis.discountTotal)} (${basis.discountPercent} %) · importe final ${recovery?.status === 'approved' ? '' : 'si se aprueba'}: ${formatCurrency(basis.originalTotal - basis.discountTotal)}.`}</p>
+              <p className="flex items-center gap-1 text-xs text-slate-300"><Clock size={13}/> Solicitar antes de {new Date(basis.deadlineMillis ?? timestampMillis(basis.deadlineAt)).toLocaleString('es-ES')}. Una solicitud enviada a tiempo se puede revisar después.</p>
+              <ul className="space-y-2">
+                {basis.minimumChecks.map(check => (
+                  <li key={check.key}>
+                    {mine && !recovery && !expired ? (
+                      <label className="flex items-start gap-2 text-sm text-slate-200 cursor-pointer">
+                        <input type="checkbox" checked={keys.includes(check.key)} disabled={submitting}
+                          onChange={event => {
+                            const checked = event.target.checked
+                            setConfirmed(previous => {
+                              const current = previous[basis.turnKey] || []
+                              return { ...previous, [basis.turnKey]: checked ? [...new Set([...current, check.key])] : current.filter(key => key !== check.key) }
+                            })
+                          }}
+                          className="mt-1 accent-emerald-500"/>
+                        <span>{check.zoneLabel}: {check.label}</span>
+                      </label>
+                    ) : <p className="text-xs text-slate-300">{check.zoneLabel}: {check.label}</p>}
+                  </li>
+                ))}
+              </ul>
+              {mine && !recovery && !expired && (
+                <button type="button" onClick={() => onSubmit(basis.turnKey, keys)} disabled={submitting || keys.length !== basis.minimumChecks.length}
+                  className="flex items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm text-white hover:bg-emerald-600 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-emerald-400">
+                  <Check size={14}/> Ya hice los mínimos, solicitar revisión
+                </button>
+              )}
+              {recovery?.status === 'pending' && <p className="text-xs text-slate-300">Falta la aprobación de: {waitingFor.map(nameOf).join(', ')}. No hay descuento aplicado todavía.</p>}
+              {canVote && (
+                <div className="space-y-2">
+                  <p className="text-xs text-slate-200">Comprueba que los mínimos se han hecho antes de aprobar.</p>
+                  <label className="block text-xs text-slate-300" htmlFor={`recovery-reason-${basis.turnKey}`}>Motivo si lo rebates</label>
+                  <textarea id={`recovery-reason-${basis.turnKey}`} maxLength={500} rows={2} value={reasons[basis.turnKey] || ''}
+                    onChange={event => setReasons(previous => ({ ...previous, [basis.turnKey]: event.target.value }))}
+                    className="w-full rounded-lg bg-slate-800 border border-slate-600 p-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => onReview(recovery, true)} disabled={submitting}
+                      className="flex items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm text-white hover:bg-emerald-600 disabled:opacity-50"><ThumbsUp size={14}/> Confirmo que se ha hecho</button>
+                    <button type="button" onClick={() => onReview(recovery, false, reasons[basis.turnKey])} disabled={submitting || !reasons[basis.turnKey]?.trim()}
+                      className="flex items-center gap-2 rounded-lg bg-red-800 px-3 py-2 text-sm text-white hover:bg-red-700 disabled:opacity-50"><ThumbsDown size={14}/> No se ha hecho, rebatir</button>
+                  </div>
+                </div>
+              )}
+              {recovery?.status === 'rejected' && (
+                <div className="text-xs text-red-300">{Object.entries(recovery.rejections).map(([id, reason]) => <p key={id}>{nameOf(id)}: {reason}</p>)}<p>Se mantiene la multa original completa. No se puede solicitar otra recuperación para este turno.</p></div>
+              )}
+              {recovery?.status === 'approved' && <p className="text-xs text-emerald-300">Original {formatCurrency(recovery.originalTotal)} − descuento {formatCurrency(recovery.discountTotal)} = {formatCurrency(recovery.originalTotal - recovery.discountTotal)}. El incumplimiento se conserva en la racha.</p>}
+            </div>
+          )
+        })}
+      </div>
+    </section>
+  )
+}

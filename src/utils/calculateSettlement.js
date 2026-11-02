@@ -11,6 +11,8 @@
  *   - Σ balance[uid] = saldoColectivo = totalIngresos − totalGastos (siempre).
  */
 
+import { fineNetAmount } from './cleaningFines.js'
+
 export function calculateBalances(transactions, users, fines = []) {
   const balances = {}
   users.forEach(u => { balances[u.id] = 0 })
@@ -50,7 +52,7 @@ export function calculateBalances(transactions, users, fines = []) {
   // Una multa reduce el saldo de quien falló, pero no se reparte entre personas:
   // queda contabilizada en el fondo de multas del grupo.
   fines.forEach(fine => {
-    if (balances[fine.memberId] !== undefined) balances[fine.memberId] -= Number(fine.amount) || 0
+    if (balances[fine.memberId] !== undefined) balances[fine.memberId] -= fineNetAmount(fine)
   })
 
   return balances
@@ -100,7 +102,7 @@ export function calculateGroupSummary(transactions, users, fines = []) {
     // gastos externos no afectan el pool colectivo
   })
 
-  const fondoMultas  = fines.reduce((sum, fine) => sum + (Number(fine.amount) || 0), 0)
+  const fondoMultas  = fines.reduce((sum, fine) => sum + fineNetAmount(fine), 0)
   const balances     = calculateBalances(transactions, users, fines)
   const pagosOptimos = calculateOptimalPayments(balances)
 
@@ -131,7 +133,7 @@ export function calculateBalanceBreakdown(transactions, users, fines = []) {
   })
 
   fines.forEach(fine => {
-    if (data[fine.memberId]) data[fine.memberId].fines += Number(fine.amount) || 0
+    if (data[fine.memberId]) data[fine.memberId].fines += fineNetAmount(fine)
   })
 
   let poolBalance = 0

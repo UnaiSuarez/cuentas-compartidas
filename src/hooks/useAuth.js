@@ -6,12 +6,13 @@ import {
 } from 'firebase/auth'
 import {
   doc, setDoc, getDoc, addDoc, updateDoc,
-  collection, query, where, getDocs,
+  collection,
   serverTimestamp, arrayUnion, arrayRemove,
 } from 'firebase/firestore'
 import { auth, db } from '../config/firebase'
 import { useApp } from '../context/AppContext'
 import { notifyNewMember } from '../utils/pushNotifications'
+import { joinGroupByCode } from '../utils/joinGroup'
 
 export function useAuth() {
   const { onProfileCreated } = useApp()
@@ -112,54 +113,9 @@ export function useAuth() {
     setLoading(true)
     setError(null)
     try {
-      const q    = query(collection(db, 'groups'), where('code', '==', code.toUpperCase()))
-      const snap = await getDocs(q)
-
-      if (snap.empty) {
-        setError('Código de grupo no encontrado. Comprueba que sea correcto.')
-        throw new Error('Grupo no encontrado')
-      }
-
-      const groupDoc  = snap.docs[0]
-      const groupData = groupDoc.data()
-
-      if (groupData.memberIds.includes(uid)) {
-        setError('Ya eres miembro de este grupo.')
-        throw new Error('Ya eres miembro')
-      }
-
-      if (groupData.memberIds.length >= 10) {
-        setError('El grupo está lleno (máximo 10 miembros).')
-        throw new Error('Grupo lleno')
-      }
-
-      // Obtener los miembros existentes ANTES de añadir al nuevo (para sus tokens)
-      const existingMemberDocs = await Promise.all(
-        groupData.memberIds.map(id => getDoc(doc(db, 'users', id)))
-      )
-      const existingMembers = existingMemberDocs
-        .filter(d => d.exists())
-        .map(d => ({ id: d.id, ...d.data() }))
-
-      await updateDoc(groupDoc.ref, {
-        memberIds: arrayUnion(uid),
-        updatedAt: serverTimestamp(),
-      })
-
-      await updateDoc(doc(db, 'users', uid), {
-        groupIds:  arrayUnion(groupDoc.id),
-        updatedAt: serverTimestamp(),
-      })
-
-      const profileSnap = await getDoc(doc(db, 'users', uid))
-      const profile = { id: uid, ...profileSnap.data() }
-
-      await notifyNewMember(profile.name || 'Alguien', existingMembers, groupData.name)
-      await onProfileCreated(profile, groupDoc.id)
-
-      return groupDoc.id
+      return await joinGroupByCode(db, uid, code, { onJoined: onProfileCreated, notify: notifyNewMember })
     } catch (e) {
-      if (!error) setError('Error al unirse al grupo: ' + e.message)
+      setError('Error al unirse al grupo: ' + e.message)
       throw e
     } finally {
       setLoading(false)

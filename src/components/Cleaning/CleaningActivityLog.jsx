@@ -5,6 +5,10 @@ import { format } from 'date-fns'
 import { es } from 'date-fns/locale'
 
 const EVENT = {
+  recovery_submitted: { label: 'solicitó recuperar parte de una multa', Icon: FileText, color: 'text-amber-400' },
+  recovery_vote: { label: 'confirmó los mínimos de recuperación', Icon: ThumbsUp, color: 'text-emerald-400' },
+  recovery_approved: { label: 'completó la aprobación de una recuperación', Icon: Check, color: 'text-emerald-400' },
+  recovery_rejected: { label: 'rebatió una recuperación', Icon: X, color: 'text-red-400' },
   claimed: { label: 'se apuntó', Icon: UserPlus, color: 'text-blue-400' },
   recurring_claimed: { label: 'creó una asignación repetida', Icon: UserPlus, color: 'text-blue-400' },
   assigned: { label: 'asignó la tarea', Icon: UserPlus, color: 'text-blue-400' },

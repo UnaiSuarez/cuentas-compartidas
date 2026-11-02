@@ -87,7 +87,12 @@ service cloud.firestore {
       allow update: if isMember()
                    || (
                      request.auth != null
+                     && request.resource.data.memberIds is list
+                     && !(request.auth.uid in resource.data.memberIds)
                      && request.auth.uid in request.resource.data.memberIds
+                     && request.resource.data.memberIds.hasAll(resource.data.memberIds)
+                     && request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1
+                     && request.resource.data.memberIds.size() <= 10
                      && request.resource.data.diff(resource.data)
                                             .affectedKeys()
                                             .hasOnly(['memberIds', 'updatedAt'])
@@ -172,7 +177,7 @@ service cloud.firestore {
           && request.resource.data.status == 'missed'
           && request.resource.data.assignedTo is string
           && request.resource.data.keys().hasOnly(
-               ['date', 'slotId', 'zoneId', 'zoneLabel', 'assignedTo', 'status', 'source', 'missedAt', 'createdAt', 'fineId']);
+               ['date', 'slotId', 'zoneId', 'zoneLabel', 'assignedTo', 'status', 'source', 'missedAt', 'createdAt', 'fineId', 'checklistItems', 'finePending']);
 
         // El cron puede pasar una tarea pendiente (o con justificante
         // caducado) a 'missed' — no puede cambiar quién está asignado ni
@@ -182,13 +187,15 @@ service cloud.firestore {
           && resource.data.status in ['pending', 'justification_pending']
           && request.resource.data.status == 'missed'
           && request.resource.data.assignedTo == resource.data.assignedTo
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'missedAt', 'fineId']);
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'missedAt', 'fineId', 'checklistItems', 'finePending'])
+          && (!('checklistItems' in resource.data) || request.resource.data.checklistItems == resource.data.checklistItems);
 
         // Segunda escritura de applyMissedPenalty(): enlazar el id de la
         // multa ya creada, sobre una tarea que el propio cron acaba de marcar.
         allow update: if isServiceAccount()
           && resource.data.status == 'missed'
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fineId']);
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fineId', 'finePending'])
+          && request.resource.data.get('finePending', false) == false;
 
         allow write: if request.auth != null
           && request.auth.uid in
@@ -219,11 +226,105 @@ service cloud.firestore {
           && request.resource.data.memberId is string
           && request.resource.data.amount is number
           && request.resource.data.keys().hasOnly(
-               ['memberId', 'memberName', 'amount', 'zoneLabel', 'date', 'taskKey', 'status', 'createdAt']);
+               ['memberId', 'memberName', 'amount', 'zoneLabel', 'date', 'taskKey', 'status', 'createdAt',
+                'policyVersion', 'pendingChecks', 'pendingCount', 'totalChecks', 'unitAmount', 'baseAmount',
+                'escalationMode', 'escalationValue', 'offenseNumber', 'turnKey', 'recoveryPolicy'])
+          && (!('policyVersion' in request.resource.data) || (
+            request.resource.data.policyVersion == 2
+            && request.resource.data.pendingChecks is list
+            && request.resource.data.pendingCount is int
+            && request.resource.data.pendingCount > 0
+            && request.resource.data.pendingCount == request.resource.data.pendingChecks.size()
+            && request.resource.data.totalChecks is int
+            && request.resource.data.pendingCount <= request.resource.data.totalChecks
+            && request.resource.data.unitAmount is number
+            && request.resource.data.unitAmount >= 0
+            && request.resource.data.baseAmount is number
+            && request.resource.data.escalationMode in ['none', 'add', 'multiply']
+            && request.resource.data.escalationValue is number
+            && request.resource.data.offenseNumber is int
+            && request.resource.data.offenseNumber >= 1
+            && request.resource.data.turnKey is string
+          ))
+          && (!('recoveryPolicy' in request.resource.data) || (
+            request.resource.data.recoveryPolicy.enabled is bool
+            && request.resource.data.recoveryPolicy.extraDays is int
+            && request.resource.data.recoveryPolicy.extraDays >= 1
+            && request.resource.data.recoveryPolicy.extraDays <= 365
+            && request.resource.data.recoveryPolicy.discountPercent is int
+            && request.resource.data.recoveryPolicy.discountPercent >= 1
+            && request.resource.data.recoveryPolicy.discountPercent <= 99
+            && request.resource.data.recoveryPolicy.minimumChecks is list
+          ));
 
         allow write: if request.auth != null
           && request.auth.uid in
              get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+      }
+
+      // Una solicitud por turno. Ni el interesado ni el administrador
+      // pueden aprobar por otros: cada voto solo modifica la clave del uid
+      // autenticado, y la aprobación final exige a todos los revisores fijados.
+      match /cleaningRecoveries/{recoveryId} {
+        function groupData() {
+          return get(/databases/$(database)/documents/groups/$(groupId)).data;
+        }
+        function member() {
+          return request.auth != null && request.auth.uid in groupData().memberIds;
+        }
+        function validVote() {
+          let next = request.resource.data;
+          let uid = request.auth.uid;
+          let approves = uid in next.approvals;
+          let rejects = uid in next.rejections;
+          return resource.data.status == 'pending'
+            && uid != resource.data.memberId
+            && uid in resource.data.requiredVoterIds
+            && !(uid in resource.data.approvals) && !(uid in resource.data.rejections)
+            && next.diff(resource.data).affectedKeys().hasOnly(['approvals', 'rejections', 'status', 'updatedAt', 'resolvedAt'])
+            && next.approvals is map && next.rejections is map
+            && next.approvals.diff(resource.data.approvals).affectedKeys().hasOnly([uid])
+            && next.rejections.diff(resource.data.rejections).affectedKeys().hasOnly([uid])
+            && next.approvals.keys().hasOnly(resource.data.requiredVoterIds)
+            && next.rejections.keys().hasOnly(resource.data.requiredVoterIds)
+            && approves != rejects
+            && next.updatedAt == request.time
+            && (approves
+              ? (next.approvals[uid] is string && next.approvals[uid].size() > 0
+                 && next.rejections.size() == 0
+                 && next.status == (next.approvals.keys().hasAll(resource.data.requiredVoterIds) ? 'approved' : 'pending'))
+              : (next.rejections[uid] is string && next.rejections[uid].size() > 0
+                 && next.rejections[uid].size() <= 500 && next.status == 'rejected'));
+        }
+        allow read: if member() || isServiceAccount();
+        allow create: if member()
+          && request.resource.data.memberId == request.auth.uid
+          && recoveryId == request.resource.data.turnKey
+          && request.resource.data.turnKey == request.resource.data.date + '_' + request.auth.uid
+          && request.resource.data.status == 'pending'
+          && request.resource.data.submittedAt == request.time
+          && request.resource.data.deadlineAt is timestamp
+          && request.time <= request.resource.data.deadlineAt
+          && request.resource.data.requiredVoterIds is list
+          && request.resource.data.requiredVoterIds.size() > 0
+          && request.resource.data.requiredVoterIds.toSet() == groupData().memberIds.toSet().difference([request.auth.uid].toSet())
+          && request.resource.data.approvals is map && request.resource.data.approvals.size() == 0
+          && request.resource.data.rejections is map && request.resource.data.rejections.size() == 0
+          && request.resource.data.fineIds is list && request.resource.data.fineIds.size() > 0
+          && request.resource.data.originalAmounts is map && request.resource.data.discounts is map
+          && request.resource.data.originalAmounts.keys().hasAll(request.resource.data.fineIds)
+          && request.resource.data.originalAmounts.keys().hasOnly(request.resource.data.fineIds)
+          && request.resource.data.discounts.keys().hasAll(request.resource.data.fineIds)
+          && request.resource.data.discounts.keys().hasOnly(request.resource.data.fineIds)
+          && request.resource.data.minimumChecks is list && request.resource.data.minimumChecks.size() > 0
+          && request.resource.data.originalTotal is number && request.resource.data.originalTotal >= 0
+          && request.resource.data.discountTotal is number && request.resource.data.discountTotal >= 0
+          && request.resource.data.discountPercent is int
+          && request.resource.data.discountPercent >= 1 && request.resource.data.discountPercent <= 99
+          && request.resource.data.keys().hasOnly(['turnKey', 'memberId', 'memberName', 'date', 'fineIds', 'originalAmounts',
+            'discounts', 'minimumChecks', 'discountPercent', 'originalTotal', 'discountTotal', 'deadlineAt',
+            'submittedAt', 'requiredVoterIds', 'approvals', 'rejections', 'status']);
+        allow update: if member() && validVote();
       }
     }
   }

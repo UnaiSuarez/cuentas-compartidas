@@ -75,6 +75,9 @@ export function defaultCleaningSettings() {
       enabled:    true,
       fine:       false,
       fineAmount: 2,
+      escalationMode: 'add', // none | add | multiply; racha por persona, no por zona
+      escalationValue: 1,
+      recovery: { enabled: true, extraDays: 2, discountPercent: 50 },
     },
   }
 }
@@ -194,7 +197,7 @@ export function buildCalendarDays(settings, members, tasksByKey, centerDate, day
       const taskKey    = taskKeyOf(key, slot.slotId)
       const task       = tasksByKey[taskKey] || null
       const assignedTo = resolveAssignee(task, key, slot.slotId, members, settings)
-      return { ...slot, taskKey, date: key, assignedTo, status: resolveStatus(task), task }
+      return { ...slot, checklist: task?.checklistItems || slot.checklist, taskKey, date: key, assignedTo, status: resolveStatus(task), task }
     })
     const historicalSlots = Object.values(tasksByKey)
       .filter(task => task.date === key && !regularSlots.some(slot => slot.slotId === task.slotId))
@@ -204,6 +207,7 @@ export function buildCalendarDays(settings, members, tasksByKey, centerDate, day
           slotId: task.slotId, zoneId: task.zoneId, zoneLabel: task.zoneLabel,
           zoneIcon: zone?.icon || '🧹', taskKey: taskKeyOf(key, task.slotId), date: key,
           assignedTo: task.assignedTo, status: resolveStatus(task), task,
+          checklist: task.checklistItems || checklistForZone(zone || { id: task.slotId, label: task.zoneLabel }),
         }
       })
     days.push({ date: key, dateObj: d, slots: [...regularSlots, ...historicalSlots] })

@@ -4,7 +4,8 @@ import { Landmark, ChevronDown, ChevronUp, RotateCcw } from 'lucide-react'
 import { format } from 'date-fns'
 import { es } from 'date-fns/locale'
 import { formatCurrency } from '../../utils/formatters'
-import { activeUniqueFines } from '../../utils/cleaningFines'
+import { activeUniqueFines, fineNetAmount } from '../../utils/cleaningFines'
+import CleaningFineDetails from './CleaningFineDetails'
 
 /**
  * Fondo de multas: totalmente aparte del saldo colectivo/transacciones.
@@ -16,7 +17,7 @@ export default function CleaningFinesLog({ fines }) {
   const [open, setOpen] = useState(false)
 
   const activeFines = useMemo(() => activeUniqueFines(fines), [fines])
-  const total = useMemo(() => activeFines.reduce((s, f) => s + (f.amount || 0), 0), [activeFines])
+  const total = useMemo(() => activeFines.reduce((s, f) => s + fineNetAmount(f), 0), [activeFines])
 
   if (!fines.length) return null
 
@@ -52,6 +53,7 @@ export default function CleaningFinesLog({ fines }) {
                       <p className={`text-sm truncate ${isReversed ? 'text-slate-500 line-through' : 'text-white'}`}>
                         {f.memberName} — {f.zoneLabel} ({dateLabel})
                       </p>
+                      <CleaningFineDetails fine={f}/>
                       {isReversed && (
                         <p className="flex items-center gap-1 text-xs text-slate-500 mt-0.5">
                           <RotateCcw size={11}/> Revertida por {f.reversedByName || 'alguien'}
@@ -59,7 +61,7 @@ export default function CleaningFinesLog({ fines }) {
                       )}
                     </div>
                     <span className={`text-sm font-medium tabular-nums shrink-0 ${isReversed ? 'text-slate-500 line-through' : 'text-amber-400'}`}>
-                      {formatCurrency(f.amount)}
+                      {formatCurrency(fineNetAmount(f))}
                     </span>
                   </div>
                 )
