@@ -1,12 +1,10 @@
 import { useState, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Landmark, ChevronDown, ChevronUp, RotateCcw } from 'lucide-react'
-import { format } from 'date-fns'
-import { es } from 'date-fns/locale'
+import { Landmark, ChevronDown, ChevronUp } from 'lucide-react'
 import { formatCurrency } from '../../utils/formatters'
 import { activeUniqueFines, fineNetAmount } from '../../utils/cleaningFines'
-import CleaningFineDetails from './CleaningFineDetails'
-import CleaningFineAdjustment from './CleaningFineAdjustment'
+import CleaningFineGroups from './CleaningFineGroups'
+import { groupFinesByDate } from '../../utils/cleaningFineGroups'
 
 /**
  * Fondo de multas: totalmente aparte del saldo colectivo/transacciones.
@@ -19,6 +17,7 @@ export default function CleaningFinesLog({ fines }) {
 
   const activeFines = useMemo(() => activeUniqueFines(fines), [fines])
   const total = useMemo(() => activeFines.reduce((s, f) => s + fineNetAmount(f), 0), [activeFines])
+  const activeDays = useMemo(() => groupFinesByDate(activeFines).length, [activeFines])
 
   if (!fines.length) return null
 
@@ -29,7 +28,7 @@ export default function CleaningFinesLog({ fines }) {
           <Landmark size={16} className="text-amber-400"/>
           <div className="text-left">
             <p className="text-white text-sm font-semibold">Fondo de multas</p>
-            <p className="text-slate-500 text-xs">{activeFines.length} {activeFines.length === 1 ? 'multa' : 'multas'} · no es de nadie, es del grupo</p>
+            <p className="text-slate-400 text-xs">{activeDays} {activeDays === 1 ? 'día con multas' : 'días con multas'} · fondo del grupo</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -45,29 +44,8 @@ export default function CleaningFinesLog({ fines }) {
             className="overflow-hidden"
           >
             <div className="space-y-1.5 mt-4 pt-4 border-t border-slate-800">
-              {[...activeFines, ...fines.filter(f => f.status === 'reversed')].map(f => {
-                const isReversed = f.status === 'reversed'
-                const dateLabel = f.date ? format(new Date(`${f.date}T00:00:00`), 'd MMM', { locale: es }) : ''
-                return (
-                  <div key={f.id} className={`flex flex-col gap-3 p-3 rounded-xl ${isReversed ? 'bg-slate-800/20' : 'bg-slate-800/40'}`}>
-                    <div className="flex-1 min-w-0">
-                      <p className={`text-sm break-words ${isReversed ? 'text-slate-400 line-through' : 'text-white'}`}>
-                        {f.memberName} — {f.zoneLabel} ({dateLabel})
-                      </p>
-                      <CleaningFineDetails fine={f}/>
-                      {isReversed && (
-                        <p className="flex items-center gap-1 text-xs text-slate-500 mt-0.5">
-                          <RotateCcw size={11}/> Revertida por {f.reversedByName || 'alguien'}
-                        </p>
-                      )}
-                    </div>
-                    <span className={`text-sm font-medium tabular-nums shrink-0 ${isReversed ? 'text-slate-500 line-through' : 'text-amber-400'}`}>
-                      {isReversed ? 'Anulada · ' : 'Importe final: '}{formatCurrency(isReversed ? 0 : fineNetAmount(f))}
-                    </span>
-                    <CleaningFineAdjustment fine={f}/>
-                  </div>
-                )
-              })}
+              <p className="text-sm text-slate-300 mb-2">Un resumen por día. Despliega la fecha y la persona para ver zonas, checks, descuentos y ajustes.</p>
+              <CleaningFineGroups fines={fines} allowAdjustments/>
             </div>
           </motion.div>
         )}

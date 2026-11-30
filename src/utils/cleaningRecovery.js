@@ -118,7 +118,13 @@ export function attachApprovedRecoveries(fines, recoveries = []) {
     const reviewed = recovery?.requiresReview !== false && fine.recoveryPolicy?.requiresReview !== false
       && recovery?.requiredVoterIds.length > 0 && !recovery.requiredVoterIds.includes(fine.memberId)
       && recovery.requiredVoterIds.every(id => recovery.approvals[id])
-    if (recovery && (automatic || reviewed) && !Object.keys(recovery.rejections).length
+    // La autorización del administrador se comprueba al escribir en Firestore.
+    // Se conserva después de un traspaso de administración, sin inventar votos.
+    const adminValidated = recovery?.adminResolution?.by && recovery.adminResolution.byName
+      && recovery.adminResolution.reason?.trim()
+      && Number.isFinite(timestampMillis(recovery.adminResolution.at))
+      && timestampMillis(recovery.adminResolution.at) === timestampMillis(recovery.resolvedAt)
+    if (recovery && (automatic || reviewed || adminValidated) && !Object.keys(recovery.rejections).length
       && fine.recoveryPolicy?.enabled && recovery.discountPercent === fine.recoveryPolicy.discountPercent
       && timestampMillis(recovery.submittedAt) <= timestampMillis(fine.createdAt) + fine.recoveryPolicy.extraDays * DAY_MS
       && recovery.originalAmounts[fine.id] === Math.round(fine.amount * 100)) {
@@ -127,7 +133,8 @@ export function attachApprovedRecoveries(fines, recoveries = []) {
       // El reparto completo ya se comprobó contra las multas originales.
       if (Number.isInteger(discountCents) && discountCents >= 0 && discountCents <= originalCents
         && Math.abs(discountCents - originalCents * recovery.discountPercent / 100) < 1) {
-        approvedRecovery = { id: recovery.id, discountAmount: discountCents / 100, discountPercent: recovery.discountPercent, automatic }
+        approvedRecovery = { id: recovery.id, discountAmount: discountCents / 100, discountPercent: recovery.discountPercent, automatic,
+          ...(adminValidated ? { adminResolution: recovery.adminResolution } : {}) }
       }
     }
     return { ...fine, approvedRecovery }

@@ -29,6 +29,14 @@ Cambiar ajustes no modifica multas ni solicitudes registradas. Las multas anteri
 
 ### Actualización del 30 de noviembre de 2026
 
+Ampliación posterior a `0e44e9a`:
+
+- El administrador puede **Validar como administrador** una recuperación que siga pendiente, incluidas las propias y las anteriores a esta ampliación. Debe indicar un motivo. La resolución guarda autor, nombre, motivo y fecha en `adminResolution`; no añade votos en nombre de nadie ni cambia los revisores originales.
+- La operación es transaccional y solo permite `pending` → `approved`: no reabre solicitudes rechazadas o ya resueltas. Las reglas comprueban al administrador actual de la sala y conservan intactos los importes, mínimos y votos. Las validaciones registradas siguen siendo válidas tras un cambio de administrador.
+- El cálculo compartido por cliente/cron reconoce esta validación y aplica el descuento congelado en la solicitud. Conserva la multa original y la racha. Un ajuste manual previo sigue fijando el máximo a cobrar; los descuentos no se suman dos veces.
+- El fondo y las estadísticas agrupan visualmente por fecha y persona. Cada día muestra un total; al desplegar se ven responsables, zonas, checks, descuentos y anulaciones. No se fusionan ni migran documentos históricos.
+- Verificación: 44 pruebas unitarias/de acciones, prueba de reglas en emulador (validación propia del admin, denegación a miembros, motivo inmutable) y flujo visual con datos ficticios a 320/390 px y escritorio. Publicación autorizada y reglas activas el 30 de noviembre («Hoy · 10:06 p.m.», hash31 `2346462952`, 12628 caracteres normalizados); web y funciones se despliegan conjuntamente desde `main`. La publicación registrada más abajo corresponde a la versión anterior `0e44e9a`.
+
 - En ajustes de limpieza se puede elegir **Exigir aprobación de los demás miembros**. Está activado por defecto. Desactivarlo permite aplicar la reducción al declarar todos los mínimos completados dentro del plazo; es un modo de confianza acordado por el grupo.
 - `requiresReview` se congela dentro de `fine.recoveryPolicy`. Las multas y solicitudes existentes siguen con su revisión original. Para resolver una multa anterior, el administrador puede ajustarla desde el fondo de multas.
 - El administrador puede **reducir** el importe final o ponerlo a **0 € para anular** la multa, siempre indicando un motivo. La anulación conserva el registro y evita que reaparezcan duplicados de la misma tarea.

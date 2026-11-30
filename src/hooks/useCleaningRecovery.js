@@ -3,7 +3,7 @@ import { addDoc, collection, serverTimestamp } from 'firebase/firestore'
 import { db } from '../config/firebase'
 import { useApp } from '../context/AppContext'
 import { useChat } from './useChat'
-import { submitCleaningRecovery, reviewCleaningRecovery } from '../utils/cleaningRecoveryActions'
+import { submitCleaningRecovery, reviewCleaningRecovery, approveCleaningRecoveryAsAdmin } from '../utils/cleaningRecoveryActions'
 
 export function useCleaningRecovery() {
   const { groupId, userProfile } = useApp()
@@ -51,5 +51,17 @@ export function useCleaningRecovery() {
     finally { setSubmitting(false) }
   }
 
-  return { submit, review, submitting, error }
+  async function approveAsAdmin(recovery, reason) {
+    if (!groupId || !userProfile) return false
+    setSubmitting(true); setError(null)
+    try {
+      await approveCleaningRecoveryAsAdmin(db, groupId, recovery.id, userProfile, reason)
+      await record('recovery_admin_approved', recovery.turnKey,
+        `${userProfile.name} valida como administrador la recuperación del ${recovery.date} sin esperar más votos: ${reason.trim()}. Se aplica el ${recovery.discountPercent} % previsto y se conserva la racha.`)
+      return true
+    } catch (cause) { setError(cause.message); return false }
+    finally { setSubmitting(false) }
+  }
+
+  return { submit, review, approveAsAdmin, submitting, error }
 }

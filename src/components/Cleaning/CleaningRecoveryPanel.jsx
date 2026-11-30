@@ -4,9 +4,10 @@ import { formatCurrency, formatDate } from '../../utils/formatters'
 import { activeUniqueFines, fineNetAmount } from '../../utils/cleaningFines'
 import { recoveryBasis, timestampMillis } from '../../utils/cleaningRecovery'
 
-export default function CleaningRecoveryPanel({ fines, recoveries, members, myUid, onSubmit, onReview, submitting, error }) {
+export default function CleaningRecoveryPanel({ fines, recoveries, members, myUid, isAdmin, onSubmit, onReview, onAdminApprove, submitting, error }) {
   const [confirmed, setConfirmed] = useState({})
   const [reasons, setReasons] = useState({})
+  const [adminReasons, setAdminReasons] = useState({})
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000)
@@ -59,7 +60,7 @@ export default function CleaningRecoveryPanel({ fines, recoveries, members, myUi
                 : `Multa original: ${formatCurrency(basis.originalTotal)} · reducción ${recovery?.status === 'approved' ? 'aprobada' : 'posible'}: ${formatCurrency(basis.discountTotal)} (${basis.discountPercent} %) · importe final ${recovery?.status === 'approved' ? '' : 'si se aplica'}: ${formatCurrency(finalTotal)}.`}</p>
               {hasAdminAdjustment && <p className="text-sm text-blue-300">El administrador ya ha ajustado este turno: importe actual {formatCurrency(currentTotal)}. Los descuentos no se suman dos veces; se aplica el menor importe resultante. Consulta los motivos en el fondo de multas.</p>}
               {!turnFines.length && <p className="text-sm text-blue-300">Las multas de este turno están anuladas. No se descuenta dinero de tu saldo; la solicitud se conserva como historial.</p>}
-              <p className="text-sm text-slate-300">{requiresReview ? 'Requiere aprobación de todos los demás miembros.' : 'Sin revisión: se aplica al declarar los mínimos completados, según lo acordado por el grupo.'}</p>
+              <p className="text-sm text-slate-300">{recovery?.adminResolution ? 'Resuelta mediante validación del administrador, con motivo registrado.' : requiresReview ? 'Requiere aprobación de todos los demás miembros.' : 'Sin revisión: se aplica al declarar los mínimos completados, según lo acordado por el grupo.'}</p>
               <p className="flex items-start gap-2 text-sm text-slate-300"><Clock size={16} className="shrink-0 mt-0.5"/><span>Declarar antes de {new Date(basis.deadlineMillis ?? timestampMillis(basis.deadlineAt)).toLocaleString('es-ES')}.{requiresReview && ' Una solicitud enviada a tiempo se puede revisar después.'}</span></p>
               <ul className="space-y-2">
                 {basis.minimumChecks.map(check => (
@@ -103,10 +104,23 @@ export default function CleaningRecoveryPanel({ fines, recoveries, members, myUi
                   </div>
                 </div>
               )}
+              {isAdmin && recovery?.status === 'pending' && (
+                <div className="space-y-3 border-t border-slate-700 pt-3">
+                  <p className="text-sm text-slate-200">Como administrador puedes validar esta solicitud ahora, incluidas las tuyas. Se aplica el descuento previsto sin esperar los votos restantes y queda registrado quién la validó.</p>
+                  <label className="block text-sm text-slate-300" htmlFor={`admin-recovery-${basis.turnKey}`}>Motivo de la validación del administrador</label>
+                  <textarea id={`admin-recovery-${basis.turnKey}`} maxLength={500} rows={2} value={adminReasons[basis.turnKey] || ''}
+                    onChange={event => setAdminReasons(previous => ({ ...previous, [basis.turnKey]: event.target.value }))}
+                    className="w-full rounded-lg border border-slate-600 bg-slate-800 p-3 text-white"/>
+                  <button type="button" onClick={() => onAdminApprove(recovery, adminReasons[basis.turnKey])}
+                    disabled={submitting || !adminReasons[basis.turnKey]?.trim()}
+                    className="min-h-11 rounded-lg bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50">Validar como administrador</button>
+                </div>
+              )}
               {recovery?.status === 'rejected' && (
                 <div className="text-xs text-red-300">{Object.entries(recovery.rejections).map(([id, reason]) => <p key={id}>{nameOf(id)}: {reason}</p>)}<p>Se mantiene la multa original completa. No se puede solicitar otra recuperación para este turno.</p></div>
               )}
-              {recovery?.status === 'approved' && <p className="text-sm text-emerald-300">{requiresReview ? 'Aprobada por los demás.' : 'Aplicada sin revisión según las condiciones del turno.'} Original {formatCurrency(recovery.originalTotal)} · descuento de recuperación {formatCurrency(recovery.discountTotal)} · importe actual tras ajustes o anulaciones {formatCurrency(currentTotal)}. El incumplimiento se conserva en la racha.</p>}
+              {recovery?.status === 'approved' && <div className="space-y-2 text-sm text-emerald-300"><p>{recovery.adminResolution ? `Validada por ${recovery.adminResolution.byName} como administrador.` : requiresReview ? 'Aprobada por los demás.' : 'Aplicada sin revisión según las condiciones del turno.'} Original {formatCurrency(recovery.originalTotal)} · descuento de recuperación {formatCurrency(recovery.discountTotal)} · importe actual tras ajustes o anulaciones {formatCurrency(currentTotal)}. El incumplimiento se conserva en la racha.</p>
+                {recovery.adminResolution && <p>Motivo: {recovery.adminResolution.reason} · {new Date(timestampMillis(recovery.adminResolution.at)).toLocaleString('es-ES')}</p>}</div>}
             </div>
           )
         })}

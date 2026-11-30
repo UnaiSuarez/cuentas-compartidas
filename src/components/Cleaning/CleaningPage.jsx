@@ -386,6 +386,7 @@ export default function CleaningPage() {
       </div>
 
       <CleaningRecoveryPanel fines={fines} recoveries={cleaningRecoveries} members={groupMembers} myUid={userProfile?.id}
+        isAdmin={isAdmin} onAdminApprove={recoveryActions.approveAsAdmin}
         onSubmit={recoveryActions.submit} onReview={recoveryActions.review} submitting={recoveryActions.submitting} error={recoveryActions.error}/>
       <CleaningFinesLog fines={fines}/>
 

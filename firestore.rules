@@ -326,6 +326,18 @@ service cloud.firestore {
               : (next.rejections[uid] is string && next.rejections[uid].size() > 0
                  && next.rejections[uid].size() <= 500 && next.status == 'rejected'));
         }
+        function validAdminApproval() {
+          let next = request.resource.data;
+          let resolution = next.adminResolution;
+          return request.auth.uid == groupData().createdBy
+            && resource.data.status == 'pending' && next.status == 'approved'
+            && next.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'resolvedAt', 'adminResolution'])
+            && next.updatedAt == request.time && next.resolvedAt == request.time
+            && resolution is map && resolution.keys().hasOnly(['by', 'byName', 'reason', 'at'])
+            && resolution.by == request.auth.uid && resolution.byName is string && resolution.byName.size() > 0
+            && resolution.reason is string && resolution.reason.size() > 0 && resolution.reason.size() <= 500
+            && resolution.at == request.time;
+        }
         allow read: if member() || isServiceAccount();
         allow create: if member()
           && request.resource.data.memberId == request.auth.uid
@@ -357,7 +369,7 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['turnKey', 'memberId', 'memberName', 'date', 'fineIds', 'originalAmounts',
             'discounts', 'minimumChecks', 'discountPercent', 'originalTotal', 'discountTotal', 'deadlineAt',
             'submittedAt', 'requiredVoterIds', 'approvals', 'rejections', 'status', 'requiresReview', 'resolvedAt']);
-        allow update: if member() && validVote();
+        allow update: if member() && (validVote() || validAdminApproval());
       }
     }
   }

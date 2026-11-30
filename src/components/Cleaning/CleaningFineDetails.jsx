@@ -16,6 +16,7 @@ export default function CleaningFineDetails({ fine }) {
         <div className="border-t border-slate-700 pt-2 text-emerald-300">
           <p>Multa original: {formatCurrency(fine.amount)}</p>
           <p>Recuperación {fine.approvedRecovery.automatic ? 'sin revisión' : 'aprobada'}: −{formatCurrency(fine.approvedRecovery.discountAmount)} ({fine.approvedRecovery.discountPercent} %)</p>
+          {fine.approvedRecovery.adminResolution && <p>Validada por {fine.approvedRecovery.adminResolution.byName} como administrador. Motivo: {fine.approvedRecovery.adminResolution.reason}</p>}
           <p className="font-medium">Importe final: {formatCurrency(fineNetAmount(fine))}</p>
           <p>El turno sigue contando como incumplimiento para la racha.</p>
         </div>

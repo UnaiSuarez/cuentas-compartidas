@@ -60,3 +60,17 @@ export async function reviewCleaningRecovery(db, groupId, recoveryId, voterId, v
     return patch.status
   })
 }
+
+export async function approveCleaningRecoveryAsAdmin(db, groupId, recoveryId, actor, reason) {
+  if (!reason?.trim() || reason.trim().length > 500) throw new Error('Indica un motivo de entre 1 y 500 caracteres para la validación del administrador.')
+  return runTransaction(db, async tx => {
+    const ref = doc(db, 'groups', groupId, 'cleaningRecoveries', recoveryId)
+    const [snap, groupSnap] = await Promise.all([tx.get(ref), tx.get(doc(db, 'groups', groupId))])
+    const group = groupSnap.data()
+    if (group?.createdBy !== actor.id || !group.memberIds.includes(actor.id)) throw new Error('Solo el administrador de la sala puede validar sin esperar los votos.')
+    if (!snap.exists()) throw new Error('No se ha encontrado la solicitud de recuperación.')
+    if (snap.data().status !== 'pending') throw new Error('Esta recuperación ya está resuelta. Actualiza el historial.')
+    tx.update(ref, { status: 'approved', updatedAt: serverTimestamp(), resolvedAt: serverTimestamp(),
+      adminResolution: { by: actor.id, byName: actor.name, reason: reason.trim(), at: serverTimestamp() } })
+  })
+}

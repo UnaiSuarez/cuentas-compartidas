@@ -5,6 +5,7 @@ import { format } from 'date-fns'
 import { es } from 'date-fns/locale'
 
 const EVENT = {
+  recovery_admin_approved: { label: 'validó una recuperación como administrador', Icon: Check, color: 'text-blue-300' },
   recovery_submitted: { label: 'solicitó recuperar parte de una multa', Icon: FileText, color: 'text-amber-400' },
   recovery_vote: { label: 'confirmó los mínimos de recuperación', Icon: ThumbsUp, color: 'text-emerald-400' },
   recovery_approved: { label: 'completó la aprobación de una recuperación', Icon: Check, color: 'text-emerald-400' },

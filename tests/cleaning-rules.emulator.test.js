@@ -3,7 +3,9 @@ import test from 'node:test'
 import { initializeApp, deleteApp } from 'firebase/app'
 import { getFirestore, connectFirestoreEmulator, doc, setDoc, updateDoc, getDoc, serverTimestamp, Timestamp, terminate } from 'firebase/firestore'
 import { adjustCleaningFine } from '../src/utils/cleaningFineAdjustments.js'
-import { submitCleaningRecovery, reviewCleaningRecovery } from '../src/utils/cleaningRecoveryActions.js'
+import { submitCleaningRecovery, reviewCleaningRecovery, approveCleaningRecoveryAsAdmin } from '../src/utils/cleaningRecoveryActions.js'
+import { attachApprovedRecoveries } from '../src/utils/cleaningRecovery.js'
+import { fineNetAmount } from '../src/utils/cleaningFines.js'
 
 // Opt-in: use only the disposable local demo emulator, never production.
 test('reglas reales: ajustes solo admin, historial inmutable, aprobación opcional congelada y sin autovotos', {
@@ -62,6 +64,25 @@ test('reglas reales: ajustes solo admin, historial inmutable, aprobación opcion
     const oldDate = '2026-11-27'
     await setDoc(ref(admin,'fines','old'), { ...fine('old', true),date:oldDate,turnKey:`${oldDate}_a` })
     await denied(setDoc(ref(admin,'cleaningRecoveries',`${oldDate}_a`), {...auto,date:oldDate,turnKey:`${oldDate}_a`,fineIds:['old'],originalAmounts:{old:1200},discounts:{old:600},submittedAt:serverTimestamp(),resolvedAt:serverTimestamp()}))
+
+    const adminDate = '2026-11-26'
+    const adminFine = { ...fine('admin-case', true), date:adminDate,turnKey:`${adminDate}_a`,taskKey:`${adminDate}_admin-case` }
+    await setDoc(ref(admin,'fines','admin-case'), adminFine)
+    await submitCleaningRecovery(admin, groupId, 'a', adminFine.turnKey, ['admin-case:floor'], now)
+    const pending = (await getDoc(ref(admin,'cleaningRecoveries',adminFine.turnKey))).data()
+    await denied(updateDoc(ref(member,'cleaningRecoveries',adminFine.turnKey), {
+      status:'approved',updatedAt:serverTimestamp(),resolvedAt:serverTimestamp(),
+      adminResolution:{by:'b',byName:'Bea',reason:'Intento de validar sin ser admin',at:serverTimestamp()},
+    }))
+    await approveCleaningRecoveryAsAdmin(admin, groupId, adminFine.turnKey, {id:'a',name:'Ana'}, 'Mínimos comprobados por el administrador')
+    const validated = (await getDoc(ref(admin,'cleaningRecoveries',adminFine.turnKey))).data()
+    assert.equal(validated.status, 'approved')
+    assert.equal(validated.adminResolution.by, 'a')
+    assert.deepEqual(validated.requiredVoterIds, pending.requiredVoterIds)
+    assert.deepEqual(validated.approvals, {})
+    assert.equal(fineNetAmount(attachApprovedRecoveries([{...adminFine,id:'admin-case'}], [validated])[0]), 6)
+    assert.equal((await getDoc(ref(admin,'fines','admin-case'))).data().amount, 12)
+    await denied(updateDoc(ref(admin,'cleaningRecoveries',adminFine.turnKey), {'adminResolution.reason':'Cambiar el motivo después'}))
   } finally {
     await Promise.all(databases.map(terminate))
     await Promise.all(apps.map(deleteApp))

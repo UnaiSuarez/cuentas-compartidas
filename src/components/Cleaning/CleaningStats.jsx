@@ -4,7 +4,8 @@ import { getAvatarByKey } from '../../assets/avatars'
 import { computeCleaningStats } from '../../utils/calculateCleaningRotation'
 import { activeUniqueFines, fineNetAmount } from '../../utils/cleaningFines'
 import { formatCurrency } from '../../utils/formatters'
-import CleaningFineDetails from './CleaningFineDetails'
+import CleaningFineGroups from './CleaningFineGroups'
+import { groupFinesByDate } from '../../utils/cleaningFineGroups'
 
 export default function CleaningStats({ cleaningTasks, members, fines = [] }) {
   const stats = computeCleaningStats(cleaningTasks, members)
@@ -47,15 +48,8 @@ export default function CleaningStats({ cleaningTasks, members, fines = [] }) {
                 <div id={`member-fines-${m.id}`} className="px-3 pb-3 text-sm text-slate-300">
                   {!memberFines.length ? <p>No hay multas activas para {m.name}. No se descuenta dinero por limpieza.</p> : (
                     <>
-                      <p className="border-t border-slate-700 pt-3">Se descuentan {formatCurrency(fined)} de su saldo por estas {memberFines.length} multas activas. Los importes registrados no se recalculan al cambiar los ajustes.</p>
-                      <ul className="divide-y divide-slate-700 mt-2">
-                        {memberFines.map(fine => (
-                          <li key={fine.id} className="py-3">
-                            <p className="text-white font-medium">{fine.zoneLabel} · {fine.date} · {formatCurrency(fineNetAmount(fine))}</p>
-                            <CleaningFineDetails fine={fine}/>
-                          </li>
-                        ))}
-                      </ul>
+                      <p className="border-t border-slate-700 pt-3">Se descuentan {formatCurrency(fined)} de su saldo por {groupFinesByDate(memberFines).length} días con multas. Despliega una fecha para ver el detalle.</p>
+                      <CleaningFineGroups fines={memberFines}/>
                     </>
                   )}
                 </div>

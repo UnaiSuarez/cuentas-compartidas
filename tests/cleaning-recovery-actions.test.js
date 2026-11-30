@@ -26,7 +26,7 @@ const source = `
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
   return specifier === 'firebase/firestore' ? { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true } : nextResolve(specifier, context)
 } })
-const { submitCleaningRecovery, reviewCleaningRecovery } = await import('../src/utils/cleaningRecoveryActions.js')
+const { submitCleaningRecovery, reviewCleaningRecovery, approveCleaningRecoveryAsAdmin } = await import('../src/utils/cleaningRecoveryActions.js')
 const { adjustCleaningFine } = await import('../src/utils/cleaningFineAdjustments.js')
 hooks.deregister()
 const now = Date.parse('2026-11-02T12:00:00Z')
@@ -143,4 +143,40 @@ test('recuperación y ajuste admin usan el menor importe, sin sumar descuentos d
   assert.equal(fine.amount, 12)
   assert.equal(fine.adminAdjustment.previousAmountCents, 600)
   assert.equal(fineNetAmount(attachApprovedRecoveries([fine], [documents.get(recoveryPath)])[0]), 4)
+})
+
+test('admin valida su solicitud antigua pendiente sin inventar votos ni cambiar importe o racha', async t => {
+  const { documents } = fixture(t)
+  documents.get('groups/home').createdBy = 'a'
+  await submitCleaningRecovery({}, 'home', 'a', turnKey, ['fine:floor'], now)
+  await reviewCleaningRecovery({}, 'home', turnKey, 'b', 'Bea', true)
+  const before = structuredClone(documents.get(recoveryPath))
+  globalThis.recoveryFixture.clock = now + 5 * DAY_MS
+  await approveCleaningRecoveryAsAdmin({}, 'home', turnKey, { id:'a', name:'Ana' }, 'He comprobado que los mínimos están hechos')
+  const saved = documents.get(recoveryPath)
+  assert.equal(saved.status, 'approved')
+  assert.deepEqual(saved.approvals, before.approvals)
+  assert.deepEqual(saved.requiredVoterIds, before.requiredVoterIds)
+  assert.deepEqual(saved.originalAmounts, before.originalAmounts)
+  assert.equal(saved.adminResolution.by, 'a')
+  const fine = documents.get('groups/home/fines/fine')
+  const decorated = attachApprovedRecoveries([fine], [saved])[0]
+  assert.equal(fineNetAmount(decorated), 6)
+  assert.equal(decorated.approvedRecovery.adminResolution.by, 'a')
+  assert.equal(fine.amount, 12)
+  assert.equal(documents.get('groups/home/cleaningTasks/2026-11-01_kitchen').status, 'missed')
+  documents.get('groups/home').createdBy = 'b'
+  assert.equal(fineNetAmount(attachApprovedRecoveries([fine], [saved])[0]), 6)
+  await assert.rejects(approveCleaningRecoveryAsAdmin({}, 'home', turnKey, {id:'b',name:'Bea'}, 'Otra validación'), /ya está resuelta/)
+})
+
+test('validar como admin exige permisos y motivo; no reabre una solicitud rechazada', async t => {
+  const { documents } = fixture(t)
+  documents.get('groups/home').createdBy = 'b'
+  await submitCleaningRecovery({}, 'home', 'a', turnKey, ['fine:floor'], now)
+  await assert.rejects(approveCleaningRecoveryAsAdmin({}, 'home', turnKey, {id:'a',name:'Ana'}, 'Motivo'), /Solo el administrador/)
+  await assert.rejects(approveCleaningRecoveryAsAdmin({}, 'home', turnKey, {id:'b',name:'Bea'}, '  '), /motivo/)
+  await reviewCleaningRecovery({}, 'home', turnKey, 'c', 'Carlos', false, 'No se hizo')
+  await assert.rejects(approveCleaningRecoveryAsAdmin({}, 'home', turnKey, {id:'b',name:'Bea'}, 'Cambiar resolución'), /ya está resuelta/)
+  assert.equal(documents.get(recoveryPath).status, 'rejected')
 })
