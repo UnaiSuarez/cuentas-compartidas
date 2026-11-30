@@ -199,9 +199,9 @@ export default function TransactionList() {
   return (
     <div className="space-y-4">
       {/* ── Cabecera */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap gap-3 items-center justify-between">
         <h2 className="text-xl font-bold text-white">Transacciones</h2>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {/* Exportar */}
           <div className="relative">
             <button
@@ -461,7 +461,7 @@ export default function TransactionList() {
               <div
                 key={tx.id}
                 data-tx-item
-                className={`glass rounded-xl p-4 flex items-center gap-3
+                className={`glass rounded-xl p-4 grid grid-cols-[40px_minmax(0,1fr)] sm:flex items-start sm:items-center gap-3
                            hover:bg-slate-800/60 transition-colors cursor-default
                            border-l-2 ${borderLeft}`}
               >
@@ -472,7 +472,7 @@ export default function TransactionList() {
 
                 {/* Info */}
                 <div className="flex-1 min-w-0">
-                  <p className="text-white text-sm font-medium truncate">
+                  <p className="text-white text-sm font-medium break-words">
                     {tx.description || tx.categoryLabel || (isIncome ? 'Ingreso' : isCommon ? 'Gasto común' : 'Gasto')}
                   </p>
                   <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
@@ -490,28 +490,30 @@ export default function TransactionList() {
                     <span className="text-xs text-slate-500">{formatDate(txDate)}</span>
                   </div>
                   {!isIncome && tx.splitAmong?.length > 0 && (
-                    <p className="text-xs text-slate-600 mt-0.5">
+                    <p className="text-xs text-slate-400 mt-1 break-words">
                       ÷ {tx.splitAmong.map(getMemberName).join(', ')}
                     </p>
                   )}
                 </div>
 
                 {/* Monto */}
-                <div className="text-right shrink-0">
+                <div className="col-start-2 text-left sm:text-right shrink-0">
                   <p className={`font-bold tabular-nums text-sm ${amountColor}`}>
                     {isIncome ? '+' : '-'}{formatCurrency(tx.amount)}
                   </p>
                 </div>
 
                 {/* Acciones */}
-                <div className="flex gap-1 shrink-0">
+                <div className="col-start-2 flex gap-2 sm:gap-1 shrink-0">
                   <button
+                    aria-label="Editar transacción"
                     onClick={() => openEdit(tx)}
                     className="p-1.5 rounded-lg text-slate-500 hover:text-blue-400 hover:bg-blue-500/10 transition-all"
                   >
                     <Pencil size={14}/>
                   </button>
                   <button
+                    aria-label="Eliminar transacción"
                     onClick={() => handleDelete(tx.id)}
                     disabled={deleting === tx.id}
                     className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-all"

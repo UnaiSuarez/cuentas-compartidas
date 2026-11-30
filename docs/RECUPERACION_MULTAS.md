@@ -27,6 +27,18 @@ Cambiar ajustes no modifica multas ni solicitudes registradas. Las multas anteri
 
 ## Verificación y publicación
 
+### Actualización del 30 de noviembre de 2026
+
+- En ajustes de limpieza se puede elegir **Exigir aprobación de los demás miembros**. Está activado por defecto. Desactivarlo permite aplicar la reducción al declarar todos los mínimos completados dentro del plazo; es un modo de confianza acordado por el grupo.
+- `requiresReview` se congela dentro de `fine.recoveryPolicy`. Las multas y solicitudes existentes siguen con su revisión original. Para resolver una multa anterior, el administrador puede ajustarla desde el fondo de multas.
+- El administrador puede **reducir** el importe final o ponerlo a **0 € para anular** la multa, siempre indicando un motivo. La anulación conserva el registro y evita que reaparezcan duplicados de la misma tarea.
+- `fine.amount` permanece inmutable. `adminAdjustment.amountCents` fija un máximo, con historial de importe anterior/nuevo, autor, fecha y motivo. El neto es el menor entre ese máximo y el resultado de la recuperación; las reducciones no se suman dos veces. Ni reducir ni anular cambia la tarea o reinicia la racha.
+- Las reglas impiden que otros miembros añadan/modifiquen ajustes, borren su historial, alteren el importe original o reactiven una multa anulada. Los miembros tampoco pueden cambiar el administrador ni la configuración de limpieza. Se conservan las operaciones de corrección ya existentes del calendario.
+- Revisión móvil de Dashboard, transacciones, liquidación, estadísticas, limpieza, chat y ajustes a 320/390 px, y escritorio a 1280 px. Corregidos desbordamientos, barra de navegación, descripciones truncadas, controles táctiles y formularios/listas editables. Vista aislada con nombres largos y datos sintéticos, sin escribir en Firebase real.
+- 40 pruebas unitarias/de acciones, compilación correcta y prueba adicional optativa contra Firestore Emulator. La prueba del emulador usa únicamente `demo-cuentas-mobile` en `127.0.0.1:8185`: ajustes admin, historial e importes inmutables, revisión requerida/automática y autovotos.
+- Para repetir la prueba de reglas: arrancar Firestore Emulator con `--project_id demo-cuentas-mobile --host 127.0.0.1 --port 8185 --rules firestore.rules`, y ejecutar `node --test tests/cleaning-rules.emulator.test.js` con `FIRESTORE_EMULATOR_HOST=127.0.0.1:8185`. En Windows el emulador necesita Java 21 y `-Duser.language=en -Duser.country=US` para mostrar correctamente sus errores.
+- Publicación autorizada el 30 de noviembre de 2026: reglas compiladas y publicadas en Firebase (versión activa «Hoy · 9:41 p.m.», contenido normalizado de 11962 caracteres, hash31 `477095468`). La web y las funciones se publican juntas desde `main` mediante la integración GitHub–Vercel para compartir el cálculo de ajustes. Las comprobaciones del 2 de noviembre indicadas abajo corresponden a la versión anterior.
+
 - 36 pruebas: cálculo y redondeo, plazos, mínimos pendientes, configuración, unicidad por turno, autovoto/voto doble, aprobación unánime, rechazo, revisión después del plazo, racha intacta, preservación de multas antiguas y paridad del cron.
 - Build correcto. Lint de los archivos de la funcionalidad correcto; `AppContext.jsx` mantiene su error previo de Fast Refresh por exportar también `useApp`.
 - Flujo visual probado con componentes reales y datos sintéticos: solicitud, revisión, rechazo, aprobación e historial original/descuento/final. Comprobado a 390 px sin desbordamiento horizontal.

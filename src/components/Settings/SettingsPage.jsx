@@ -243,7 +243,7 @@ export default function SettingsPage() {
             <div className="flex justify-center">
               {(() => { const Av = AVATARS[selectedAvatar]; return <Av state="happy" color={AVATAR_COLORS[selectedColor]} size={72}/> })()}
             </div>
-            <div className="grid grid-cols-6 gap-1.5">
+            <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">
               {AVATARS.map((Av, i) => (
                 <button key={i} type="button" onClick={() => setSelectedAvatar(i)}
                   className={`p-1 rounded-xl transition-all ${selectedAvatar === i ? 'ring-2 ring-blue-500 bg-blue-500/10' : 'hover:bg-slate-700'}`}>
@@ -425,7 +425,7 @@ export default function SettingsPage() {
         ) : (
           <div className="space-y-2">
             {catList.map((c, i) => (
-              <div key={c.id} className="flex items-center gap-2">
+              <div key={c.id} className="grid grid-cols-[48px_minmax(0,1fr)_44px] sm:flex items-center gap-2">
                 <input
                   type="text" value={c.icon} onChange={e => updateCat(i, 'icon', e.target.value)}
                   maxLength={4} placeholder="🏠"
@@ -435,7 +435,7 @@ export default function SettingsPage() {
                 <input
                   type="text" value={c.label} onChange={e => updateCat(i, 'label', e.target.value)}
                   maxLength={20} placeholder="Nombre"
-                  className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white
+                  className="col-span-2 sm:flex-1 min-w-0 w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white
                              focus:outline-none focus:ring-1 focus:ring-blue-500/40"
                 />
                 <input

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Check, ThumbsUp, ThumbsDown, Clock } from 'lucide-react'
 import { formatCurrency, formatDate } from '../../utils/formatters'
-import { activeUniqueFines } from '../../utils/cleaningFines'
+import { activeUniqueFines, fineNetAmount } from '../../utils/cleaningFines'
 import { recoveryBasis, timestampMillis } from '../../utils/cleaningRecovery'
 
 export default function CleaningRecoveryPanel({ fines, recoveries, members, myUid, onSubmit, onReview, submitting, error }) {
@@ -27,13 +27,19 @@ export default function CleaningRecoveryPanel({ fines, recoveries, members, myUi
     <section className="glass rounded-2xl p-5 space-y-4" aria-label="Recuperación parcial de multas">
       <div>
         <h3 className="text-white font-semibold text-sm">Recuperar parte de una multa</h3>
-        <p className="text-xs text-slate-300 mt-1">Haz los mínimos a tiempo y pide que los demás los comprueben. Hasta que todos aprueben se mantiene la multa completa. La recuperación no reinicia la racha.</p>
+        <p className="text-sm text-slate-300 mt-1">Completa los mínimos dentro del plazo. Cada turno conserva las condiciones acordadas al multar. La reducción no reinicia la racha.</p>
       </div>
       {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
       <div className="divide-y divide-slate-700">
         {rows.map(basis => {
           const recovery = recoveries.find(item => item.turnKey === basis.turnKey)
           const mine = basis.memberId === myUid
+          const requiresReview = basis.requiresReview !== false
+          const turnFines = activeUniqueFines(fines).filter(fine => basis.fineIds.includes(fine.id))
+          const currentTotal = turnFines.reduce((sum, fine) => sum + fineNetAmount(fine), 0)
+          const finalTotal = turnFines.reduce((sum, fine) => sum + fineNetAmount({ ...fine,
+            approvedRecovery: { discountAmount: (basis.discounts[fine.id] || 0) / 100 } }), 0)
+          const hasAdminAdjustment = turnFines.some(fine => fine.adminAdjustment)
           const expired = now > (basis.deadlineMillis ?? timestampMillis(basis.deadlineAt))
           const keys = confirmed[basis.turnKey] || []
           const canVote = recovery?.status === 'pending' && recovery.requiredVoterIds.includes(myUid)
@@ -49,9 +55,12 @@ export default function CleaningRecoveryPanel({ fines, recoveries, members, myUi
                 <span className={recovery?.status === 'approved' ? 'text-emerald-300' : 'text-amber-300'}>{statusText}</span>
               </div>
               <p className="text-xs text-slate-300">{recovery?.status === 'rejected'
-                ? `Multa original: ${formatCurrency(basis.originalTotal)}. Descuento solicitado: ${formatCurrency(basis.discountTotal)}, no aplicado. Importe final: ${formatCurrency(basis.originalTotal)}.`
-                : `Multa original: ${formatCurrency(basis.originalTotal)} · reducción ${recovery?.status === 'approved' ? 'aprobada' : 'posible'}: ${formatCurrency(basis.discountTotal)} (${basis.discountPercent} %) · importe final ${recovery?.status === 'approved' ? '' : 'si se aprueba'}: ${formatCurrency(basis.originalTotal - basis.discountTotal)}.`}</p>
-              <p className="flex items-center gap-1 text-xs text-slate-300"><Clock size={13}/> Solicitar antes de {new Date(basis.deadlineMillis ?? timestampMillis(basis.deadlineAt)).toLocaleString('es-ES')}. Una solicitud enviada a tiempo se puede revisar después.</p>
+                ? `Multa original: ${formatCurrency(basis.originalTotal)}. Descuento solicitado: ${formatCurrency(basis.discountTotal)}, no aplicado. Importe actual: ${formatCurrency(currentTotal)}.`
+                : `Multa original: ${formatCurrency(basis.originalTotal)} · reducción ${recovery?.status === 'approved' ? 'aprobada' : 'posible'}: ${formatCurrency(basis.discountTotal)} (${basis.discountPercent} %) · importe final ${recovery?.status === 'approved' ? '' : 'si se aplica'}: ${formatCurrency(finalTotal)}.`}</p>
+              {hasAdminAdjustment && <p className="text-sm text-blue-300">El administrador ya ha ajustado este turno: importe actual {formatCurrency(currentTotal)}. Los descuentos no se suman dos veces; se aplica el menor importe resultante. Consulta los motivos en el fondo de multas.</p>}
+              {!turnFines.length && <p className="text-sm text-blue-300">Las multas de este turno están anuladas. No se descuenta dinero de tu saldo; la solicitud se conserva como historial.</p>}
+              <p className="text-sm text-slate-300">{requiresReview ? 'Requiere aprobación de todos los demás miembros.' : 'Sin revisión: se aplica al declarar los mínimos completados, según lo acordado por el grupo.'}</p>
+              <p className="flex items-start gap-2 text-sm text-slate-300"><Clock size={16} className="shrink-0 mt-0.5"/><span>Declarar antes de {new Date(basis.deadlineMillis ?? timestampMillis(basis.deadlineAt)).toLocaleString('es-ES')}.{requiresReview && ' Una solicitud enviada a tiempo se puede revisar después.'}</span></p>
               <ul className="space-y-2">
                 {basis.minimumChecks.map(check => (
                   <li key={check.key}>
@@ -72,13 +81,13 @@ export default function CleaningRecoveryPanel({ fines, recoveries, members, myUi
                   </li>
                 ))}
               </ul>
-              {mine && !recovery && !expired && (
+              {mine && !recovery && !expired && currentTotal > 0 && (
                 <button type="button" onClick={() => onSubmit(basis.turnKey, keys)} disabled={submitting || keys.length !== basis.minimumChecks.length}
                   className="flex items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm text-white hover:bg-emerald-600 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-emerald-400">
-                  <Check size={14}/> Ya hice los mínimos, solicitar revisión
+                  <Check size={16} className="shrink-0"/> {requiresReview ? 'Ya hice los mínimos, solicitar revisión' : 'Ya hice los mínimos, aplicar reducción'}
                 </button>
               )}
-              {recovery?.status === 'pending' && <p className="text-xs text-slate-300">Falta la aprobación de: {waitingFor.map(nameOf).join(', ')}. No hay descuento aplicado todavía.</p>}
+              {recovery?.status === 'pending' && turnFines.length > 0 && <p className="text-sm text-slate-300">Falta la aprobación de: {waitingFor.map(nameOf).join(', ')}. La recuperación aún no aplica ningún descuento.</p>}
               {canVote && (
                 <div className="space-y-2">
                   <p className="text-xs text-slate-200">Comprueba que los mínimos se han hecho antes de aprobar.</p>
@@ -97,7 +106,7 @@ export default function CleaningRecoveryPanel({ fines, recoveries, members, myUi
               {recovery?.status === 'rejected' && (
                 <div className="text-xs text-red-300">{Object.entries(recovery.rejections).map(([id, reason]) => <p key={id}>{nameOf(id)}: {reason}</p>)}<p>Se mantiene la multa original completa. No se puede solicitar otra recuperación para este turno.</p></div>
               )}
-              {recovery?.status === 'approved' && <p className="text-xs text-emerald-300">Original {formatCurrency(recovery.originalTotal)} − descuento {formatCurrency(recovery.discountTotal)} = {formatCurrency(recovery.originalTotal - recovery.discountTotal)}. El incumplimiento se conserva en la racha.</p>}
+              {recovery?.status === 'approved' && <p className="text-sm text-emerald-300">{requiresReview ? 'Aprobada por los demás.' : 'Aplicada sin revisión según las condiciones del turno.'} Original {formatCurrency(recovery.originalTotal)} · descuento de recuperación {formatCurrency(recovery.discountTotal)} · importe actual tras ajustes o anulaciones {formatCurrency(currentTotal)}. El incumplimiento se conserva en la racha.</p>}
             </div>
           )
         })}

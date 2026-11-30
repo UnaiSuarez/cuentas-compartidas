@@ -42,7 +42,8 @@ export async function submitCleaningRecovery(db, groupId, memberId, turnKey, con
     const { deadlineMillis, ...stored } = basis
     tx.set(ref, {
       ...stored, deadlineAt: Timestamp.fromMillis(deadlineMillis), submittedAt: serverTimestamp(),
-      requiredVoterIds: voters, approvals: {}, rejections: {}, status: 'pending',
+      requiredVoterIds: voters, approvals: {}, rejections: {}, status: basis.requiresReview === false ? 'approved' : 'pending',
+      ...(basis.requiresReview === false ? { resolvedAt: serverTimestamp() } : {}),
     })
     return basis
   })

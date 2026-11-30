@@ -23,7 +23,7 @@ function request(fines = [fine()]) {
 }
 
 test('recuperación por defecto: dos días y 50 %, con mínimos de suelo y configuración válida', () => {
-  assert.deepEqual(recoverySettings(), { enabled: true, extraDays: 2, discountPercent: 50 })
+  assert.deepEqual(recoverySettings(), { enabled: true, extraDays: 2, discountPercent: 50, requiresReview: true })
   assert.equal(isRecoveryMinimum({ id: 'floor', label: 'Suelo' }), true)
   assert.equal(isRecoveryMinimum({ id: 'dishes', label: 'Fregar los platos' }), false)
   assert.equal(isRecoveryMinimum({ id: 'floor', label: 'Suelo', recoveryRequired: false }), false)

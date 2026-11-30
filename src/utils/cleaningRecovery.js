@@ -2,7 +2,7 @@ export const DAY_MS = 86_400_000
 
 export function recoverySettings(penalty = {}) {
   const config = penalty.recovery || {}
-  return { enabled: config.enabled !== false, extraDays: Number(config.extraDays ?? 2), discountPercent: Number(config.discountPercent ?? 50) }
+  return { enabled: config.enabled !== false, extraDays: Number(config.extraDays ?? 2), discountPercent: Number(config.discountPercent ?? 50), requiresReview: config.requiresReview !== false }
 }
 
 export function validateRecoverySettings(penalty) {
@@ -33,7 +33,9 @@ export function recoveryBasis(fines) {
   if (!policy?.enabled || !first.turnKey) return null
   if (sorted.some(fine => !fine.recoveryPolicy?.enabled || fine.turnKey !== first.turnKey
     || fine.memberId !== first.memberId || fine.recoveryPolicy.discountPercent !== policy.discountPercent
-    || fine.recoveryPolicy.extraDays !== policy.extraDays || !Number.isFinite(timestampMillis(fine.createdAt)))) return null
+    || fine.recoveryPolicy.extraDays !== policy.extraDays
+    || (fine.recoveryPolicy.requiresReview !== false) !== (policy.requiresReview !== false)
+    || !Number.isFinite(timestampMillis(fine.createdAt)))) return null
   const minimumChecks = sorted.flatMap(fine => (fine.recoveryPolicy.minimumChecks || []).map(check => ({
     key: `${fine.id}:${check.id}`, fineId: fine.id, checkId: check.id, label: check.label, zoneLabel: fine.zoneLabel,
   })))
@@ -53,7 +55,7 @@ export function recoveryBasis(fines) {
   return {
     turnKey: first.turnKey, memberId: first.memberId, memberName: first.memberName, date: first.date,
     fineIds: sorted.map(fine => fine.id), originalAmounts, discounts, minimumChecks,
-    discountPercent: policy.discountPercent,
+    discountPercent: policy.discountPercent, requiresReview: policy.requiresReview !== false,
     originalTotal: running / 100, discountTotal: previousDiscount / 100,
     deadlineMillis: Math.min(...sorted.map(fine => timestampMillis(fine.createdAt) + fine.recoveryPolicy.extraDays * DAY_MS)),
   }
@@ -63,12 +65,12 @@ export function validateRecoverySubmission(basis, memberId, memberIds, confirmed
   if (!basis || basis.memberId !== memberId) throw new Error('Este turno no permite solicitar recuperación.')
   if (now > basis.deadlineMillis) throw new Error('El plazo para realizar y solicitar la recuperación ha terminado.')
   const voters = [...new Set(memberIds)].filter(id => id !== memberId)
-  if (!voters.length) throw new Error('Hace falta otro miembro para validar la recuperación.')
+  if (basis.requiresReview !== false && !voters.length) throw new Error('Hace falta otro miembro para validar la recuperación.')
   const keys = new Set(confirmedKeys)
   if (keys.size !== basis.minimumChecks.length || basis.minimumChecks.some(check => !keys.has(check.key))) {
     throw new Error('Completa y marca todos los mínimos de recuperación antes de enviarla.')
   }
-  return voters
+  return basis.requiresReview === false ? [] : voters
 }
 
 export function voteRecovery(recovery, voterId, voterName, approved, reason = '') {
@@ -110,8 +112,13 @@ export function attachApprovedRecoveries(fines, recoveries = []) {
     const recovery = verified.find(item => item.turnKey === fine.turnKey && item.memberId === fine.memberId
       && item.status === 'approved' && item.fineIds.includes(fine.id))
     let approvedRecovery = null
-    if (recovery && recovery.requiredVoterIds.length > 0 && !recovery.requiredVoterIds.includes(fine.memberId)
-      && recovery.requiredVoterIds.every(id => recovery.approvals[id]) && !Object.keys(recovery.rejections).length
+    const automatic = recovery?.requiresReview === false
+      && recovery.fineIds.every(id => finesById.get(id)?.recoveryPolicy?.requiresReview === false)
+      && recovery.requiredVoterIds.length === 0
+    const reviewed = recovery?.requiresReview !== false && fine.recoveryPolicy?.requiresReview !== false
+      && recovery?.requiredVoterIds.length > 0 && !recovery.requiredVoterIds.includes(fine.memberId)
+      && recovery.requiredVoterIds.every(id => recovery.approvals[id])
+    if (recovery && (automatic || reviewed) && !Object.keys(recovery.rejections).length
       && fine.recoveryPolicy?.enabled && recovery.discountPercent === fine.recoveryPolicy.discountPercent
       && timestampMillis(recovery.submittedAt) <= timestampMillis(fine.createdAt) + fine.recoveryPolicy.extraDays * DAY_MS
       && recovery.originalAmounts[fine.id] === Math.round(fine.amount * 100)) {
@@ -120,7 +127,7 @@ export function attachApprovedRecoveries(fines, recoveries = []) {
       // El reparto completo ya se comprobó contra las multas originales.
       if (Number.isInteger(discountCents) && discountCents >= 0 && discountCents <= originalCents
         && Math.abs(discountCents - originalCents * recovery.discountPercent / 100) < 1) {
-        approvedRecovery = { id: recovery.id, discountAmount: discountCents / 100, discountPercent: recovery.discountPercent }
+        approvedRecovery = { id: recovery.id, discountAmount: discountCents / 100, discountPercent: recovery.discountPercent, automatic }
       }
     }
     return { ...fine, approvedRecovery }

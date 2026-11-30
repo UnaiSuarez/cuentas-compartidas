@@ -85,7 +85,7 @@ export default function ProfileSetup() {
         {/* Selector de avatares */}
         <div>
           <p className="text-sm text-slate-400 mb-2">Elige tu avatar</p>
-          <div className="grid grid-cols-6 gap-2">
+          <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
             {AVATARS.map((Av, i) => (
               <button
                 key={i}

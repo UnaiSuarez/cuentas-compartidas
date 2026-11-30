@@ -43,14 +43,14 @@ export default function CleaningCalendar({ settings, members, tasksByKey, select
   return (
     <div className="glass rounded-2xl p-4">
       <div className="flex items-center justify-between mb-3">
-        <button onClick={() => setMonthOffset(o => o - 1)}
+        <button aria-label="Mes anterior" onClick={() => setMonthOffset(o => o - 1)}
           className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60 transition-all">
           <ChevronLeft size={16}/>
         </button>
         <p className="text-sm text-slate-300 font-medium capitalize">
           {format(monthDate, 'MMMM yyyy', { locale: es })}
         </p>
-        <button onClick={() => setMonthOffset(o => o + 1)}
+        <button aria-label="Mes siguiente" onClick={() => setMonthOffset(o => o + 1)}
           className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60 transition-all">
           <ChevronRight size={16}/>
         </button>
@@ -71,8 +71,10 @@ export default function CleaningCalendar({ settings, members, tasksByKey, select
           return (
             <button
               key={day.date}
+              aria-label={`${format(day.dateObj, "d 'de' MMMM yyyy", { locale: es })}${day.slots.length ? ', con tareas de limpieza' : ''}`}
+              aria-pressed={selectedDate === day.date}
               onClick={() => onSelectDate(day.date)}
-              className={`flex flex-col items-start gap-0.5 p-1 rounded-lg min-h-[56px] text-left transition-all
+              className={`calendar-day min-w-0 flex flex-col items-start gap-0.5 p-1 rounded-lg min-h-[56px] text-left transition-all
                          ${!inMonth ? 'opacity-30' : ''}
                          ${isSelected ? 'bg-blue-600/20 border border-blue-500/40'
                            : todayCell ? 'bg-slate-800/70 border border-slate-700/60'
@@ -88,10 +90,13 @@ export default function CleaningCalendar({ settings, members, tasksByKey, select
                   const member = members.find(m => m.id === group.assignedTo)
                   return (
                     <div key={group.assignedTo || 'unassigned'} className="w-full leading-tight">
-                      <p className="text-[9px] truncate text-slate-300">
+                      <p className="text-[10px] sm:text-xs truncate text-slate-300">
                         {member?.name?.split(' ')[0] || (group.assignedTo ? '?' : 'Sin asignar')}
                       </p>
-                      <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 mt-0.5">
+                      <p className={`sm:hidden text-[11px] mt-1 ${group.slots.some(slot => slot.status === 'missed') ? 'text-red-300' : 'text-slate-300'}`}>
+                        {group.slots.filter(slot => slot.status === 'done').length}/{group.slots.length}
+                      </p>
+                      <div className="hidden sm:flex flex-wrap items-center gap-x-1 gap-y-0.5 mt-0.5">
                         {group.slots.map(slot => (
                           <span key={slot.slotId} title={slot.zoneLabel} className="flex items-center gap-0.5">
                             {slot.status === 'done'   && <Check size={7} className="text-emerald-400 shrink-0"/>}
@@ -112,6 +117,8 @@ export default function CleaningCalendar({ settings, members, tasksByKey, select
           )
         })}
       </div>
+
+      <p className="sm:hidden mt-3 text-xs text-slate-300">Hechas / zonas asignadas. Toca un día para ver responsables, checks y descripciones completos.</p>
 
       {settings.activeDays?.length > 0 && (
         <div className="flex items-center gap-3 mt-3 pt-3 border-t border-slate-800/60 text-[10px] text-slate-500">

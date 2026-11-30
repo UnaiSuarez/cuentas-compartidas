@@ -31,5 +31,7 @@ export function nextCleaningFineId(taskKey, fines = []) {
 export function fineNetAmount(fine) {
   const original = Math.round((Number(fine.amount) || 0) * 100)
   const discount = Math.round((Number(fine.approvedRecovery?.discountAmount) || 0) * 100)
-  return Math.max(0, original - Math.max(0, Math.min(original, discount))) / 100
+  const recovered = Math.max(0, original - Math.max(0, Math.min(original, discount)))
+  const cap = fine.adminAdjustment?.amountCents
+  return (Number.isSafeInteger(cap) && cap >= 0 ? Math.min(recovered, cap) : recovered) / 100
 }

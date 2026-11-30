@@ -27,6 +27,30 @@ body {
   overflow-x: hidden;
 }
 
+/* Formularios y controles utilizables con tacto, sin recortar contenido. */
+input, select, textarea { min-width: 0; max-width: 100%; }
+input.flex-1, select.flex-1, textarea.flex-1 { width: 0; }
+svg { flex-shrink: 0; }
+:is(button, a, input, select, textarea, summary):focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 3px;
+}
+@media (max-width: 767px) {
+  button, summary, [role="button"] { min-height: 44px; }
+  button:not(.calendar-day):not(.weekday-toggle) { min-width: 44px; }
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; flex-shrink: 0; }
+  label:has(input[type="checkbox"]), label:has(input[type="radio"]) { min-height: 44px; }
+  main { padding-bottom: calc(90px + env(safe-area-inset-bottom)); }
+  main p, main li, main label, [role="dialog"] { overflow-wrap: anywhere; }
+  .mobile-nav { padding-bottom: calc(6px + env(safe-area-inset-bottom)); }
+  .mobile-nav > a { min-width: 0; min-height: 56px; padding-inline: 2px; }
+  .mobile-nav > a > span:last-of-type { font-size: 10px; }
+}
+
 /* ── Scrollbar personalizada ───────────────────────────────────────────────── */
 ::-webkit-scrollbar {
   width: 6px;

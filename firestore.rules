@@ -84,7 +84,9 @@ service cloud.firestore {
       // Miembros pueden actualizar el grupo (configuración, categorías, etc.)
       // También se permite la operación de unirse: añadir el propio uid a
       // memberIds sin modificar ningún otro campo sensible.
-      allow update: if isMember()
+      allow update: if (isMember()
+                     && (request.resource.data.createdBy == resource.data.createdBy || request.auth.uid == resource.data.createdBy)
+                     && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['cleaningSettings']) || request.auth.uid == resource.data.createdBy))
                    || (
                      request.auth != null
                      && request.resource.data.memberIds is list
@@ -209,6 +211,28 @@ service cloud.firestore {
       }
 
       match /fines/{fineId} {
+        function adjustmentUnchanged() {
+          return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['adminAdjustment', 'adjustmentHistory']);
+        }
+        function validAdminAdjustment() {
+          let next = request.resource.data;
+          let entry = next.adminAdjustment;
+          let group = get(/databases/$(database)/documents/groups/$(groupId)).data;
+          let history = resource.data.get('adjustmentHistory', []);
+          return request.auth.uid == group.createdBy
+            && entry is map && entry.keys().hasOnly(['amountCents', 'previousAmountCents', 'reason', 'by', 'byName', 'at', 'kind'])
+            && entry.by == request.auth.uid && entry.byName is string
+            && entry.reason is string && entry.reason.size() > 0 && entry.reason.size() <= 500
+            && entry.at is timestamp && entry.amountCents is int && entry.amountCents >= 0
+            && entry.previousAmountCents is int && entry.previousAmountCents >= entry.amountCents
+            && entry.amountCents < resource.data.amount * 100
+            && entry.amountCents <= resource.data.get('adminAdjustment', {'amountCents': resource.data.amount * 100}).amountCents
+            && entry.kind == (entry.amountCents == 0 ? 'waived' : 'reduced')
+            && resource.data.status != 'reversed'
+            && next.status == (entry.amountCents == 0 ? 'reversed' : resource.data.status)
+            && next.adjustmentHistory == history.concat([entry])
+            && next.diff(resource.data).affectedKeys().hasOnly(['adminAdjustment', 'adjustmentHistory', 'status', 'reversedAt', 'reversedBy', 'reversedByName']);
+        }
         // Lectura: el cron necesita comprobar si ya existe una multa activa
         // para una tarea antes de crear una duplicada.
         allow read: if isServiceAccount()
@@ -257,9 +281,15 @@ service cloud.firestore {
             && request.resource.data.recoveryPolicy.minimumChecks is list
           ));
 
-        allow write: if request.auth != null
+        allow create: if request.auth != null
           && request.auth.uid in
-             get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+             get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds
+          && !request.resource.data.keys().hasAny(['adminAdjustment', 'adjustmentHistory']);
+        allow update: if request.auth != null
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds
+          && request.resource.data.amount == resource.data.amount
+          && (resource.data.status != 'reversed' || request.resource.data.status == 'reversed')
+          && (adjustmentUnchanged() || validAdminAdjustment());
       }
 
       // Una solicitud por turno. Ni el interesado ni el administrador
@@ -301,13 +331,16 @@ service cloud.firestore {
           && request.resource.data.memberId == request.auth.uid
           && recoveryId == request.resource.data.turnKey
           && request.resource.data.turnKey == request.resource.data.date + '_' + request.auth.uid
-          && request.resource.data.status == 'pending'
+          && request.resource.data.status == (request.resource.data.get('requiresReview', true) ? 'pending' : 'approved')
           && request.resource.data.submittedAt == request.time
           && request.resource.data.deadlineAt is timestamp
           && request.time <= request.resource.data.deadlineAt
           && request.resource.data.requiredVoterIds is list
-          && request.resource.data.requiredVoterIds.size() > 0
-          && request.resource.data.requiredVoterIds.toSet() == groupData().memberIds.toSet().difference([request.auth.uid].toSet())
+          && (request.resource.data.get('requiresReview', true)
+            ? (request.resource.data.requiredVoterIds.size() > 0
+               && request.resource.data.requiredVoterIds.toSet() == groupData().memberIds.toSet().difference([request.auth.uid].toSet()))
+            : (request.resource.data.requiredVoterIds.size() == 0
+               && get(/databases/$(database)/documents/groups/$(groupId)/fines/$(request.resource.data.fineIds[0])).data.recoveryPolicy.get('requiresReview', true) == false))
           && request.resource.data.approvals is map && request.resource.data.approvals.size() == 0
           && request.resource.data.rejections is map && request.resource.data.rejections.size() == 0
           && request.resource.data.fineIds is list && request.resource.data.fineIds.size() > 0
@@ -323,7 +356,7 @@ service cloud.firestore {
           && request.resource.data.discountPercent >= 1 && request.resource.data.discountPercent <= 99
           && request.resource.data.keys().hasOnly(['turnKey', 'memberId', 'memberName', 'date', 'fineIds', 'originalAmounts',
             'discounts', 'minimumChecks', 'discountPercent', 'originalTotal', 'discountTotal', 'deadlineAt',
-            'submittedAt', 'requiredVoterIds', 'approvals', 'rejections', 'status']);
+            'submittedAt', 'requiredVoterIds', 'approvals', 'rejections', 'status', 'requiresReview', 'resolvedAt']);
         allow update: if member() && validVote();
       }
     }

@@ -58,7 +58,7 @@ export default function ChatWindow() {
   const chronological = [...messages].reverse()
 
   return (
-    <div className="flex flex-col h-[calc(100vh-8rem)] md:h-[calc(100vh-5rem)] max-h-[700px]">
+    <div className="flex flex-col h-[calc(100dvh-9rem)] md:h-[calc(100dvh-5rem)] max-h-[700px]">
       <h2 className="text-xl font-bold text-white mb-4">Chat del grupo</h2>
 
       {/* Área de mensajes */}

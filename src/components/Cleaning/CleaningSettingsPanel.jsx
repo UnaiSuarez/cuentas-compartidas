@@ -32,6 +32,7 @@ export default function CleaningSettingsPanel({ settings, members, onSave, onClo
   const [recoveryEnabled, setRecoveryEnabled] = useState(recoverySettings(settings.penalty).enabled)
   const [recoveryDays, setRecoveryDays] = useState(recoverySettings(settings.penalty).extraDays)
   const [recoveryPercent, setRecoveryPercent] = useState(recoverySettings(settings.penalty).discountPercent)
+  const [requiresReview, setRequiresReview] = useState(recoverySettings(settings.penalty).requiresReview)
   const [graceDays,      setGraceDays]      = useState(settings.graceDays ?? 0)
   const [saving, setSaving] = useState(false)
 
@@ -107,7 +108,7 @@ export default function CleaningSettingsPanel({ settings, members, onSave, onClo
       const penalty = {
         enabled: penaltyEnabled, fine: penaltyFine,
         fineAmount: Number(fineAmount), escalationMode, escalationValue: Number(escalationValue),
-        recovery: { enabled: recoveryEnabled, extraDays: Number(recoveryDays), discountPercent: Number(recoveryPercent) },
+        recovery: { enabled: recoveryEnabled, extraDays: Number(recoveryDays), discountPercent: Number(recoveryPercent), requiresReview },
       }
       checkPenaltyConfig(penalty)
       validateRecoverySettings(penalty)
@@ -162,10 +163,10 @@ export default function CleaningSettingsPanel({ settings, members, onSave, onClo
         <label className="text-xs text-slate-400 mb-1.5 block">
           ¿Qué días se limpia? ({activeDays.length} {activeDays.length === 1 ? 'vez' : 'veces'} por semana)
         </label>
-        <div className="flex gap-1.5">
+        <div className="grid grid-cols-7 gap-1">
           {WEEKDAYS.map(({ iso, label }) => (
             <button key={iso} onClick={() => toggleDay(iso)}
-              className={`flex-1 py-2 rounded-lg text-sm font-medium transition-all
+              className={`weekday-toggle min-w-0 py-2 rounded-lg text-sm font-medium transition-all
                          ${activeDays.includes(iso) ? 'bg-blue-600/30 text-blue-300 border border-blue-500/50' : 'bg-slate-800/60 text-slate-400 border border-slate-700/40'}`}>
               {label}
             </button>
@@ -220,11 +221,11 @@ export default function CleaningSettingsPanel({ settings, members, onSave, onClo
             const open = !!expandedZones[z.id]
             return (
               <div key={z.id} className="rounded-lg bg-slate-800/40 border border-slate-700/40">
-                <div className="flex items-center gap-2 p-2">
+                <div className="grid grid-cols-[48px_minmax(0,1fr)_44px] sm:flex items-center gap-2 p-2">
                   <input type="text" value={z.icon} onChange={e => updateZone(i, 'icon', e.target.value)}
                     maxLength={4} className="w-12 bg-slate-800 border border-slate-700 rounded-lg px-2 py-2 text-center text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500/40"/>
                   <input type="text" value={z.label} onChange={e => updateZone(i, 'label', e.target.value)}
-                    maxLength={24} className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500/40"/>
+                    maxLength={24} aria-label="Nombre de la zona" className="col-span-2 sm:flex-1 min-w-0 w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500/40"/>
                   <button onClick={() => toggleZoneExpanded(z.id)} title="Ver/editar checklist"
                     className="p-2 text-slate-400 hover:text-blue-400 hover:bg-slate-700 rounded-lg transition-all">
                     {open ? <ChevronUp size={14}/> : <ChevronDown size={14}/>}
@@ -243,7 +244,7 @@ export default function CleaningSettingsPanel({ settings, members, onSave, onClo
                     </button>
                     {z.checklist.map((item, ii) => (
                       <div key={item.id} className="flex items-center gap-1.5">
-                        <div className="flex-1 space-y-1">
+                        <div className="flex-1 min-w-0 space-y-1">
                           <input type="text" value={item.label} onChange={e => updateChecklistItem(i, ii, 'label', e.target.value)}
                             maxLength={48} placeholder="Tarea (ej. Limpiar el fregadero)"
                             className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500/40"/>
@@ -375,8 +376,15 @@ export default function CleaningSettingsPanel({ settings, members, onSave, onClo
                         <input id="recovery-percent" type="number" min="1" max="99" step="1" value={recoveryPercent} onChange={e => setRecoveryPercent(e.target.value)} className="w-24 bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm focus:ring-2 focus:ring-blue-500"/></div>
                     </div>
                     <p className="text-xs text-slate-300">Marca los mínimos en las listas de tareas de arriba. Por defecto se incluyen los pasos de barrer y fregar el suelo. Solo cuentan los que estaban pendientes al multar.</p>
-                    <p className="text-xs text-slate-300">Todos los demás miembros deben aprobar. Una objeción con motivo mantiene la multa completa. El descuento no reinicia la racha y una solicitud enviada a tiempo puede revisarse después del plazo.</p>
+                    <label className="flex items-start gap-3 text-sm text-slate-200 cursor-pointer py-2">
+                      <input type="checkbox" checked={requiresReview} onChange={event => setRequiresReview(event.target.checked)} className="mt-1 accent-emerald-500"/>
+                      <span>Exigir aprobación de los demás miembros
+                        <span className="block text-xs text-slate-400 mt-1">{requiresReview ? 'Todos deben confirmar; una objeción con motivo mantiene la multa completa.' : 'La reducción se aplica al declarar los mínimos completados dentro del plazo. El grupo confía en esa declaración; el administrador puede anular una multa por separado.'}</span>
+                      </span>
+                    </label>
+                    <p className="text-xs text-slate-300">El descuento no reinicia la racha. Si se exige revisión, una solicitud enviada a tiempo se puede revisar después del plazo.</p>
                     <p className="text-xs text-slate-300">Las condiciones se guardan al registrar la multa. Cambiar estos ajustes no altera multas ni recuperaciones anteriores.</p>
+                    <p className="text-xs text-slate-300">Acordad las condiciones entre los miembros antes de activarlas. Para resolver una multa anterior, el administrador puede reducirla o anularla con motivo desde el fondo de multas.</p>
                   </>
                 )}
               </div>

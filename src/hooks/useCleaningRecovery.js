@@ -28,7 +28,9 @@ export function useCleaningRecovery() {
     setSubmitting(true); setError(null)
     try {
       const basis = await submitCleaningRecovery(db, groupId, userProfile.id, turnKey, confirmedKeys)
-      await record('recovery_submitted', turnKey, `${userProfile.name} solicita recuperar parte de la multa del ${basis.date}. Los demás miembros deben comprobar los mínimos y aprobarla.`)
+      await record(basis.requiresReview === false ? 'recovery_approved' : 'recovery_submitted', turnKey,
+        basis.requiresReview === false ? `${userProfile.name} declara los mínimos del ${basis.date} completados. Se aplica el ${basis.discountPercent} % de reducción sin revisión, según las condiciones de la multa; la racha se conserva.`
+          : `${userProfile.name} solicita recuperar parte de la multa del ${basis.date}. Los demás miembros deben comprobar los mínimos y aprobarla.`)
       return true
     } catch (cause) {
       setError(cause.message)

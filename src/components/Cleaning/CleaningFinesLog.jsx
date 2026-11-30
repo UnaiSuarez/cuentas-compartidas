@@ -6,6 +6,7 @@ import { es } from 'date-fns/locale'
 import { formatCurrency } from '../../utils/formatters'
 import { activeUniqueFines, fineNetAmount } from '../../utils/cleaningFines'
 import CleaningFineDetails from './CleaningFineDetails'
+import CleaningFineAdjustment from './CleaningFineAdjustment'
 
 /**
  * Fondo de multas: totalmente aparte del saldo colectivo/transacciones.
@@ -23,7 +24,7 @@ export default function CleaningFinesLog({ fines }) {
 
   return (
     <div className="glass rounded-2xl p-5">
-      <button onClick={() => setOpen(o => !o)} className="w-full flex items-center justify-between">
+      <button onClick={() => setOpen(o => !o)} aria-expanded={open} className="w-full flex flex-wrap gap-3 items-center justify-between min-h-11">
         <div className="flex items-center gap-2">
           <Landmark size={16} className="text-amber-400"/>
           <div className="text-left">
@@ -48,9 +49,9 @@ export default function CleaningFinesLog({ fines }) {
                 const isReversed = f.status === 'reversed'
                 const dateLabel = f.date ? format(new Date(`${f.date}T00:00:00`), 'd MMM', { locale: es }) : ''
                 return (
-                  <div key={f.id} className={`flex items-center gap-3 p-2.5 rounded-xl ${isReversed ? 'bg-slate-800/20 opacity-60' : 'bg-slate-800/40'}`}>
+                  <div key={f.id} className={`flex flex-col gap-3 p-3 rounded-xl ${isReversed ? 'bg-slate-800/20' : 'bg-slate-800/40'}`}>
                     <div className="flex-1 min-w-0">
-                      <p className={`text-sm truncate ${isReversed ? 'text-slate-500 line-through' : 'text-white'}`}>
+                      <p className={`text-sm break-words ${isReversed ? 'text-slate-400 line-through' : 'text-white'}`}>
                         {f.memberName} — {f.zoneLabel} ({dateLabel})
                       </p>
                       <CleaningFineDetails fine={f}/>
@@ -61,8 +62,9 @@ export default function CleaningFinesLog({ fines }) {
                       )}
                     </div>
                     <span className={`text-sm font-medium tabular-nums shrink-0 ${isReversed ? 'text-slate-500 line-through' : 'text-amber-400'}`}>
-                      {formatCurrency(fineNetAmount(f))}
+                      {isReversed ? 'Anulada · ' : 'Importe final: '}{formatCurrency(isReversed ? 0 : fineNetAmount(f))}
                     </span>
+                    <CleaningFineAdjustment fine={f}/>
                   </div>
                 )
               })}

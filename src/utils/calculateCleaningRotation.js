@@ -77,7 +77,7 @@ export function defaultCleaningSettings() {
       fineAmount: 2,
       escalationMode: 'add', // none | add | multiply; racha por persona, no por zona
       escalationValue: 1,
-      recovery: { enabled: true, extraDays: 2, discountPercent: 50 },
+      recovery: { enabled: true, extraDays: 2, discountPercent: 50, requiresReview: true },
     },
   }
 }

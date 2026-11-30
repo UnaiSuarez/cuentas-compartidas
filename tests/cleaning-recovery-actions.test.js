@@ -27,6 +27,7 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
   return specifier === 'firebase/firestore' ? { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true } : nextResolve(specifier, context)
 } })
 const { submitCleaningRecovery, reviewCleaningRecovery } = await import('../src/utils/cleaningRecoveryActions.js')
+const { adjustCleaningFine } = await import('../src/utils/cleaningFineAdjustments.js')
 hooks.deregister()
 const now = Date.parse('2026-11-02T12:00:00Z')
 const turnKey = '2026-11-01_a'
@@ -85,4 +86,61 @@ test('rechazo con motivo y exclusión de miembros que ya no pertenecen al grupo'
   await assert.rejects(reviewCleaningRecovery({}, 'home', turnKey, 'b', 'Bea', true), /Ya no perteneces/)
   assert.equal(await reviewCleaningRecovery({}, 'home', turnKey, 'c', 'Carlos', false, 'No se ha fregado'), 'rejected')
   assert.equal(documents.get(recoveryPath).rejections.c, 'No se ha fregado')
+})
+
+test('sin revisión se aplica al declarar los mínimos y no cambia con los ajustes actuales', async t => {
+  const { documents } = fixture(t)
+  documents.get('groups/home/fines/fine').recoveryPolicy.requiresReview = false
+  documents.get('groups/home').memberIds = ['a']
+  documents.get('groups/home').cleaningSettings.penalty = { recovery: { requiresReview: true } }
+  await submitCleaningRecovery({}, 'home', 'a', turnKey, ['fine:floor'], now)
+  const saved = documents.get(recoveryPath)
+  assert.equal(saved.status, 'approved')
+  assert.deepEqual(saved.requiredVoterIds, [])
+  const original = documents.get('groups/home/fines/fine')
+  assert.equal(fineNetAmount(attachApprovedRecoveries([original], [saved])[0]), 6)
+  assert.equal(original.amount, 12)
+  await assert.rejects(reviewCleaningRecovery({}, 'home', turnKey, 'a', 'Ana', true), /resuelta/)
+})
+
+test('un usuario no puede convertir una recuperación antigua en automática', async t => {
+  const { documents, fine } = fixture(t)
+  await submitCleaningRecovery({}, 'home', 'a', turnKey, ['fine:floor'], now)
+  const forged = { ...documents.get(recoveryPath), requiresReview: false, requiredVoterIds: [], status: 'approved' }
+  assert.equal(fineNetAmount(attachApprovedRecoveries([fine], [forged])[0]), 12)
+})
+
+test('solo admin reduce, original y racha se conservan; anulación deja historial y no revive duplicados', async t => {
+  const { documents } = fixture(t)
+  const admin = { id: 'b', name: 'Bea' }
+  documents.get('groups/home').createdBy = 'b'
+  await assert.rejects(adjustCleaningFine({}, 'home', 'fine', { id: 'a', name: 'Ana' }, '5', 'Acuerdo'), /Solo el administrador/)
+  await assert.rejects(adjustCleaningFine({}, 'home', 'fine', admin, '20', 'Acuerdo'), /menor que el actual/)
+  await assert.rejects(adjustCleaningFine({}, 'home', 'fine', admin, '5.009', 'Acuerdo'), /dos decimales/)
+  await assert.rejects(adjustCleaningFine({}, 'home', 'fine', admin, '5', '  '), /motivo/)
+  await adjustCleaningFine({}, 'home', 'fine', admin, '5', 'Check registrado incorrectamente')
+  const reduced = documents.get('groups/home/fines/fine')
+  assert.equal(reduced.amount, 12)
+  assert.equal(fineNetAmount(reduced), 5)
+  assert.equal(reduced.adjustmentHistory.length, 1)
+  assert.equal(documents.get('groups/home/cleaningTasks/2026-11-01_kitchen').status, 'missed')
+  documents.set('groups/home/fines/duplicate', { ...reduced, id: 'duplicate' })
+  await adjustCleaningFine({}, 'home', 'fine', admin, '0', 'Anulada por acuerdo del grupo')
+  assert.equal(documents.get('groups/home/fines/fine').status, 'reversed')
+  assert.equal(documents.get('groups/home/fines/duplicate').status, 'reversed')
+  assert.equal(documents.get('groups/home/fines/fine').amount, 12)
+  assert.equal(documents.get('groups/home/fines/fine').adjustmentHistory.length, 2)
+})
+
+test('recuperación y ajuste admin usan el menor importe, sin sumar descuentos dos veces', async t => {
+  const { documents } = fixture(t)
+  documents.get('groups/home').createdBy = 'b'
+  await submitCleaningRecovery({}, 'home', 'a', turnKey, ['fine:floor'], now)
+  await reviewCleaningRecovery({}, 'home', turnKey, 'b', 'Bea', true)
+  await reviewCleaningRecovery({}, 'home', turnKey, 'c', 'Carlos', true)
+  await adjustCleaningFine({}, 'home', 'fine', { id: 'b', name: 'Bea' }, '4', 'Reducción adicional acordada')
+  const fine = documents.get('groups/home/fines/fine')
+  assert.equal(fine.amount, 12)
+  assert.equal(fine.adminAdjustment.previousAmountCents, 600)
+  assert.equal(fineNetAmount(attachApprovedRecoveries([fine], [documents.get(recoveryPath)])[0]), 4)
 })

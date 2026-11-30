@@ -1,9 +1,9 @@
-import { useRef, useEffect } from 'react'
+import { useRef, useEffect, useState, createElement } from 'react'
 import { NavLink, useLocation }  from 'react-router-dom'
 import { motion }                from 'framer-motion'
 import {
   LayoutDashboard, ArrowLeftRight, Scale,
-  BarChart2, MessageCircle, Settings, LogOut, Sun, Moon, SprayCan,
+  BarChart2, MessageCircle, Settings, LogOut, Sun, Moon, SprayCan, Menu, X,
 } from 'lucide-react'
 import { animate }               from 'animejs'
 import { useApp }                from '../../context/AppContext'
@@ -33,7 +33,7 @@ function useBounceOnActive(ref, isActive) {
       })
     }
     prevActive.current = isActive
-  }, [isActive])
+  }, [isActive, ref])
 }
 
 function NavItem({ to, icon: Icon, label, unreadCount }) {
@@ -84,7 +84,7 @@ function NavItem({ to, icon: Icon, label, unreadCount }) {
   )
 }
 
-function MobileNavItem({ to, icon: Icon, label, unreadCount }) {
+function MobileNavItem({ to, icon: Icon, label, unreadCount, onNavigate }) {
   const iconRef  = useRef(null)
   const location = useLocation()
   const isActive = to === '/' ? location.pathname === '/' : location.pathname.startsWith(to)
@@ -95,6 +95,8 @@ function MobileNavItem({ to, icon: Icon, label, unreadCount }) {
     <NavLink
       to={to}
       end={to === '/'}
+      aria-label={label}
+      onClick={onNavigate}
       className={({ isActive: a }) =>
         `flex shrink-0 flex-col items-center gap-0.5 px-2.5 py-1.5 rounded-xl relative transition-colors
          ${a ? 'text-blue-400' : 'text-slate-500'}`
@@ -111,7 +113,7 @@ function MobileNavItem({ to, icon: Icon, label, unreadCount }) {
             />
           )}
           <span ref={iconRef}><Icon size={21}/></span>
-          <span className="text-[10px]">{label.split(' ')[0]}</span>
+          <span className="text-[11px]">{to === '/' ? 'Inicio' : to === '/transacciones' ? 'Movimientos' : label}</span>
           {label === 'Chat' && unreadCount > 0 && (
             <span className="absolute top-1 right-1 bg-red-500 text-white text-xs
                              rounded-full w-4 h-4 flex items-center justify-center leading-none">
@@ -125,6 +127,7 @@ function MobileNavItem({ to, icon: Icon, label, unreadCount }) {
 }
 
 export default function Navbar() {
+  const [moreOpen, setMoreOpen] = useState(false)
   const { userProfile, groupMembers, darkMode, toggleDarkMode, logout } = useApp()
   const { unreadCount } = useChat()
 
@@ -151,7 +154,7 @@ export default function Navbar() {
             <div className="flex items-center gap-2 px-2 py-1.5 rounded-xl bg-slate-800/40">
               {MyAvatar && (
                 <div className="shrink-0 w-8 h-8">
-                  <MyAvatar state="normal" color={userProfile.color || '#2563eb'} size={32}/>
+                  {createElement(MyAvatar, { state: 'normal', color: userProfile.color || '#2563eb', size: 32 })}
                 </div>
               )}
               <div className="hidden lg:block min-w-0">
@@ -224,13 +227,19 @@ export default function Navbar() {
       {/* overflow-x-auto: en pantallas estrechas los 7 items no caben todos a la
           vez (ej. "Ajustes" quedaba fuera de la vista sin forma de llegar a él);
           ahora, si no caben, se puede deslizar horizontalmente en vez de ocultarse. */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40
+      {moreOpen && <div className="md:hidden fixed inset-0 z-40 bg-slate-950/60" onClick={() => setMoreOpen(false)}>
+        <nav aria-label="Más secciones" className="absolute bottom-20 left-3 right-3 rounded-2xl bg-slate-900 border border-slate-700 p-3" onClick={event => event.stopPropagation()}>
+          <div className="flex items-center justify-between mb-2"><p className="font-semibold text-white">Más secciones</p><button type="button" aria-label="Cerrar menú" onClick={() => setMoreOpen(false)} className="p-2 text-slate-300"><X size={20}/></button></div>
+          {NAV_ITEMS.filter(item => ['/liquidacion', '/estadisticas', '/ajustes'].includes(item.to)).map(({to, icon: Icon, label}) => <NavLink key={to} to={to} onClick={() => setMoreOpen(false)} className="flex items-center gap-3 p-3 text-slate-200 rounded-xl hover:bg-slate-800"><Icon size={20}/>{label}</NavLink>)}
+        </nav>
+      </div>}
+      <nav aria-label="Navegación principal" className="md:hidden fixed bottom-0 left-0 right-0 z-40 mobile-nav
                       bg-slate-900/95 border-t border-slate-800/60
-                      flex items-center justify-around gap-0.5 py-1.5 px-2
-                      overflow-x-auto scrollbar-hide">
-        {NAV_ITEMS.map(({ to, icon, label }) => (
-          <MobileNavItem key={to} to={to} icon={icon} label={label} unreadCount={unreadCount}/>
+                      grid grid-cols-5 gap-0.5 py-1.5 px-1">
+        {NAV_ITEMS.filter(item => ['/', '/transacciones', '/limpieza', '/chat'].includes(item.to)).map(({ to, icon, label }) => (
+          <MobileNavItem key={to} to={to} icon={icon} label={label} unreadCount={unreadCount} onNavigate={() => setMoreOpen(false)}/>
         ))}
+        <button type="button" aria-expanded={moreOpen} aria-label="Más secciones" onClick={() => setMoreOpen(value => !value)} className="flex flex-col items-center justify-center gap-0.5 text-slate-300 rounded-xl"><Menu size={21}/><span className="text-[11px]">Más</span></button>
       </nav>
     </>
   )

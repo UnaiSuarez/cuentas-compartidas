@@ -46,9 +46,9 @@ function SlotCard({ slot, selectedDate, members, isAdmin, myUid, mode, onDone, o
       initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
       className="flex flex-col gap-2 p-4 rounded-xl bg-slate-800/40"
     >
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center gap-3">
       <span className="text-2xl shrink-0">{slot.zoneIcon}</span>
-      <div className="flex-1 min-w-0">
+      <div className="flex-1 min-w-24">
         <p className="text-white text-sm font-medium truncate">{slot.zoneLabel}</p>
         {member ? (
           <div className="flex items-center gap-1.5 mt-0.5">
@@ -72,7 +72,7 @@ function SlotCard({ slot, selectedDate, members, isAdmin, myUid, mode, onDone, o
 
       {status && <span className={`text-xs font-medium shrink-0 ${status.cls}`}>{status.text}</span>}
 
-      <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+      <div className="flex items-center gap-1.5 w-full sm:w-auto flex-wrap justify-start sm:justify-end">
         {slot.status === 'done' && isAdmin && (
           <button onClick={() => onDispute(slot)} disabled={submitting} title="Poner en duda esta confirmación (por si mintió)"
             className="p-1.5 text-slate-500 hover:text-amber-400 hover:bg-amber-500/10 rounded-lg transition-all">
@@ -181,12 +181,12 @@ function SlotCard({ slot, selectedDate, members, isAdmin, myUid, mode, onDone, o
       {/* Checklist de la zona: hasta que no estén todos los pasos marcados no se puede dar por limpia.
           Solo se muestra mientras está pendiente — al completarse pasa a 'done' sola. */}
       {slot.status === 'pending' && hasChecklist && (
-        <div className="pl-9 space-y-1.5">
+        <div className="sm:pl-9 space-y-1.5">
           {slot.checklist.map(item => {
             const checked = !!slot.task?.checklist?.[item.id]?.checked
             return (
               <label key={item.id}
-                className={`flex items-start gap-2 text-xs ${canToggleChecklist ? 'cursor-pointer text-slate-300' : 'text-slate-500'}`}>
+                className={`flex items-start gap-3 py-2 text-sm ${canToggleChecklist ? 'cursor-pointer text-slate-300' : 'text-slate-400'}`}>
                 <input
                   type="checkbox" checked={checked} disabled={submitting || !canToggleChecklist}
                   onChange={e => onToggleChecklistItem(slot, item.id, e.target.checked)}
@@ -194,7 +194,7 @@ function SlotCard({ slot, selectedDate, members, isAdmin, myUid, mode, onDone, o
                 />
                 <span>
                   <span className={checked ? 'line-through text-slate-500' : ''}>{item.label}</span>
-                  {item.tip && <span className="block text-slate-600">{item.tip}</span>}
+                  {item.tip && <span className="block text-slate-400 mt-1">{item.tip}</span>}
                 </span>
               </label>
             )
@@ -300,7 +300,7 @@ export default function CleaningPage() {
       <div className="flex items-center justify-between">
         <h2 className="text-xl font-bold text-white">Limpieza en casa</h2>
         {isAdmin && (
-          <button onClick={() => setShowSettings(s => !s)}
+          <button aria-label="Ajustes de limpieza" aria-expanded={showSettings} onClick={() => setShowSettings(s => !s)}
             className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60 transition-all">
             <SlidersHorizontal size={18}/>
           </button>

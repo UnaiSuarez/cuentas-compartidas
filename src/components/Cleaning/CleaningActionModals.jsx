@@ -5,8 +5,8 @@ import { es } from 'date-fns/locale'
 
 function ModalShell({ title, icon, children, onClose }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/70 p-4" role="dialog" aria-modal="true">
-      <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/70 p-3 sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="w-full max-w-md max-h-[85dvh] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-4 sm:p-5 shadow-2xl">
         <div className="mb-5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-white">
             {icon}

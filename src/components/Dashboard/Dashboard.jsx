@@ -192,12 +192,12 @@ export default function Dashboard() {
       {groupMembers.length > 0 && (
         <div ref={memberGridRef} className="glass rounded-2xl p-4" style={{ opacity: 0 }}>
           <p className="text-slate-400 text-xs uppercase tracking-wider mb-3">Saldo por persona</p>
-          <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${Math.min(groupMembers.length, 3)}, 1fr)` }}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
             {groupMembers.map(member => {
               const bal = summary.balances[member.id] ?? 0
               return (
-                <div key={member.id} className="text-center p-3 rounded-xl bg-slate-800/40">
-                  <p className="text-slate-300 text-sm font-medium truncate">{member.name}</p>
+                <div key={member.id} className="min-w-0 text-center p-3 rounded-xl bg-slate-800/40">
+                  <p className="text-slate-300 text-sm font-medium break-words">{member.name}</p>
                   <p className={`text-lg font-bold tabular-nums mt-1 ${amountColor(bal)}`}>
                     {formatCurrency(bal, true)}
                   </p>
