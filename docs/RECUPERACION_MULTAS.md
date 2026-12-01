@@ -27,6 +27,15 @@ Cambiar ajustes no modifica multas ni solicitudes registradas. Las multas anteri
 
 ## Verificación y publicación
 
+### Actualización del 1 de diciembre de 2026
+
+- Recuperaciones cerradas por defecto: resumen compacto con contador de activas e historial. Cada solicitud también es desplegable; las aprobadas no ocupan la pantalla. Resolver la última pendiente cierra automáticamente el panel.
+- En una zona hecha, el administrador puede elegir **Revisar checks**, seleccionar uno o varios pasos e indicar un motivo. Solo se desmarcan esos pasos. La tarea conserva su responsable, sus definiciones congeladas y los otros checks realizados, incluidos los documentos antiguos que solo declaraban `done`.
+- Si venció el margen de gracia, se registra el incumplimiento y se aplica la penalización por los checks seleccionados. Si aún queda margen, esos checks quedan pendientes. Se registra actor, motivo y checks cuestionados en tarea y actividad.
+- Cliente y cron revisan también disputas antiguas fuera de los 14 días y sus reintentos `finePending`. Los documentos y multas previos conservan su importe.
+- Las reglas restringen al administrador la creación, modificación o eliminación de los metadatos de disputa por check, manteniendo las otras operaciones existentes.
+- Verificación: 49 pruebas unitarias/de acciones, prueba de reglas en emulador, build, y revisión visual en escritorio y móvil de 320/390 px. Ejemplo comprobado: 1 check cuestionado de 4, los otros 3 conservados y multa de 2 € con tarifa de 2 € por check. La validación visual se hizo con datos ficticios.
+
 ### Actualización del 30 de noviembre de 2026
 
 Ampliación posterior a `0e44e9a`:
@@ -53,3 +62,5 @@ Ampliación posterior a `0e44e9a`:
 - Reglas publicadas en Firebase el 2 de noviembre de 2026, con confirmación del usuario. Versión activa mostrada: «Hoy · 4:22 p.m.». Hash de contenido sin comentarios/espacios: `2036641279`.
 - Prueba contra Firebase real con las dos cuentas de prueba en una sala aislada: autovoto rechazado por las reglas; aprobación 12 € → 6 €; rechazo conserva 12 €; documento original y tarea `missed` intactos. Al terminar se revirtieron las multas sintéticas y se retiró la sala de los perfiles, sin tocar la sala de pruebas del usuario.
 - La web y las funciones de Vercel siguen sin desplegarse. La función está disponible en el código local; las funciones remotas necesitan su correspondiente despliegue para usar el importe neto en avisos.
+
+Reglas del 1 de diciembre publicadas y compiladas en Firebase: versión activa Hoy · 12:01 p.m., hash31 2532292806, 13065 caracteres normalizados. Incluye procesamiento de revisiones antiguas y reintentos incluso sin días activos configurados.

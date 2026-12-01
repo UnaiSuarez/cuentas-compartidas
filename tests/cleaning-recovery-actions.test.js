@@ -5,12 +5,13 @@ import { DAY_MS, attachApprovedRecoveries } from '../src/utils/cleaningRecovery.
 import { fineNetAmount } from '../src/utils/cleaningFines.js'
 
 const source = `
-  export const doc = (_, ...parts) => ({path: parts.join('/'), id: parts.at(-1)});
+  export const doc = (base, ...parts) => parts.length ? ({path: parts.join('/'), id: parts.at(-1)}) : ({path:base.path+'/generated',id:'generated'});
   export const collection = doc;
   export const getDocs = async ref => ({docs: [...globalThis.recoveryFixture.documents.keys()]
     .filter(key => key.startsWith(ref.path + '/') && key.split('/').length === ref.path.split('/').length + 1)
     .map(key => globalThis.recoveryFixture.snapshot(key))});
   export const serverTimestamp = () => new Date(globalThis.recoveryFixture.clock);
+  export const deleteField = () => null;
   export const Timestamp = {fromMillis: value => new Date(value)};
   export const runTransaction = async (_, callback) => {
     const writes = [];
@@ -28,6 +29,7 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
 } })
 const { submitCleaningRecovery, reviewCleaningRecovery, approveCleaningRecoveryAsAdmin } = await import('../src/utils/cleaningRecoveryActions.js')
 const { adjustCleaningFine } = await import('../src/utils/cleaningFineAdjustments.js')
+const { disputeCleaningChecks } = await import('../src/utils/cleaningCheckDisputes.js')
 hooks.deregister()
 const now = Date.parse('2026-11-02T12:00:00Z')
 const turnKey = '2026-11-01_a'
@@ -179,4 +181,22 @@ test('validar como admin exige permisos y motivo; no reabre una solicitud rechaz
   await reviewCleaningRecovery({}, 'home', turnKey, 'c', 'Carlos', false, 'No se hizo')
   await assert.rejects(approveCleaningRecoveryAsAdmin({}, 'home', turnKey, {id:'b',name:'Bea'}, 'Cambiar resolución'), /ya está resuelta/)
   assert.equal(documents.get(recoveryPath).status, 'rejected')
+})
+
+test('revisión de checks transaccional: solo admin, sin pisar asignaciones ni repetir la revisión', async t => {
+  const { documents } = fixture(t)
+  documents.get('groups/home').createdBy='b'
+  const key='2026-11-01_kitchen'
+  const task=documents.get('groups/home/cleaningTasks/'+key)
+  task.status='done'; task.checklistItems=[{id:'floor',label:'Suelo'},{id:'sink',label:'Fregadero'}]
+  await assert.rejects(disputeCleaningChecks({},'home',key,'a',[],['floor'],'Suelo sucio',{id:'a',name:'Ana'}),/Solo el administrador/)
+  await assert.rejects(disputeCleaningChecks({},'home',key,'c',[],['floor'],'Suelo sucio',{id:'b',name:'Bea'}),/asignación/)
+  await disputeCleaningChecks({},'home',key,'a',[],['floor'],'Suelo sucio',{id:'b',name:'Bea'})
+  const saved=documents.get('groups/home/cleaningTasks/'+key)
+  assert.equal(saved.status,'pending')
+  assert.equal(saved.checklist.floor.checked,false)
+  assert.equal(saved.checklist.sink.checked,true)
+  assert.equal(saved.checkDispute.by,'b')
+  assert.equal(documents.get('groups/home/cleaningActivity/generated').checkLabels[0],'Suelo')
+  await assert.rejects(disputeCleaningChecks({},'home',key,'a',[],['sink'],'Otro paso',{id:'b',name:'Bea'}),/ya no/)
 })

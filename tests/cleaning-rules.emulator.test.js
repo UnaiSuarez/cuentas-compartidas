@@ -6,6 +6,7 @@ import { adjustCleaningFine } from '../src/utils/cleaningFineAdjustments.js'
 import { submitCleaningRecovery, reviewCleaningRecovery, approveCleaningRecoveryAsAdmin } from '../src/utils/cleaningRecoveryActions.js'
 import { attachApprovedRecoveries } from '../src/utils/cleaningRecovery.js'
 import { fineNetAmount } from '../src/utils/cleaningFines.js'
+import { disputeCleaningChecks } from '../src/utils/cleaningCheckDisputes.js'
 
 // Opt-in: use only the disposable local demo emulator, never production.
 test('reglas reales: ajustes solo admin, historial inmutable, aprobación opcional congelada y sin autovotos', {
@@ -83,6 +84,17 @@ test('reglas reales: ajustes solo admin, historial inmutable, aprobación opcion
     assert.equal(fineNetAmount(attachApprovedRecoveries([{...adminFine,id:'admin-case'}], [validated])[0]), 6)
     assert.equal((await getDoc(ref(admin,'fines','admin-case'))).data().amount, 12)
     await denied(updateDoc(ref(admin,'cleaningRecoveries',adminFine.turnKey), {'adminResolution.reason':'Cambiar el motivo después'}))
+
+    const taskKey='2026-10-01_kitchen'
+    await setDoc(ref(admin,'cleaningTasks',taskKey),{date:'2026-10-01',slotId:'kitchen',zoneLabel:'Cocina',assignedTo:'b',status:'done',doneBy:'b',
+      checklistItems:[{id:'floor',label:'Suelo'},{id:'sink',label:'Fregadero'}]})
+    await denied(updateDoc(ref(member,'cleaningTasks',taskKey),{checkDispute:{by:'b'}}))
+    await disputeCleaningChecks(admin,groupId,taskKey,'b',[],['floor'],'El suelo no está fregado',{id:'a',name:'Ana'})
+    const disputed=(await getDoc(ref(admin,'cleaningTasks',taskKey))).data()
+    assert.equal(disputed.checklist.sink.checked,true)
+    assert.equal(disputed.checklist.floor.checked,false)
+    assert.equal('doneBy' in disputed,false)
+    await denied(updateDoc(ref(member,'cleaningTasks',taskKey),{'checkDispute.reason':'Borrar motivo'}))
   } finally {
     await Promise.all(databases.map(terminate))
     await Promise.all(apps.map(deleteApp))

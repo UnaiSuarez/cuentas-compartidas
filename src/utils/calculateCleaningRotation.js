@@ -215,6 +215,19 @@ export function buildCalendarDays(settings, members, tasksByKey, centerDate, day
   return days
 }
 
+/** Revisiones antiguas y sus reintentos no desaparecen al salir de la ventana del cron. */
+export function includeOutstandingCheckDisputes(days, settings, members, tasksByKey, today) {
+  const seen = new Set(days.map(day => day.date))
+  const result = [...days]
+  for (const task of Object.values(tasksByKey)) {
+    if (!task.checkDispute || !task.date || task.date > today || seen.has(task.date)
+      || !(task.status === 'pending' || (task.status === 'missed' && task.finePending))) continue
+    result.push(...buildCalendarDays(settings, members, tasksByKey, new Date(`${task.date}T00:00:00`), 0, 0))
+    seen.add(task.date)
+  }
+  return result.sort((a,b) => a.date.localeCompare(b.date))
+}
+
 /**
  * Estadísticas por miembro a partir de los documentos guardados
  * (solo existen para slots ya completados/fallados).

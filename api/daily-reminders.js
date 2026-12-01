@@ -55,7 +55,7 @@ import {
   doc, getDoc, setDoc, addDoc, runTransaction, serverTimestamp, Timestamp,
 } from 'firebase/firestore'
 import { addDays, format, differenceInCalendarDays } from 'date-fns'
-import { defaultCleaningSettings, buildCalendarDays, taskKeyOf } from '../src/utils/calculateCleaningRotation.js'
+import { defaultCleaningSettings, buildCalendarDays, taskKeyOf, includeOutstandingCheckDisputes } from '../src/utils/calculateCleaningRotation.js'
 import { activeFinesForTask, activeUniqueFines, nextCleaningFineId } from '../src/utils/cleaningFines.js'
 import { defaultRecurringTransactions, recurringTxKeyOf } from '../src/utils/recurringTransactions.js'
 import { calculateBalances } from '../src/utils/calculateSettlement.js'
@@ -183,7 +183,7 @@ async function sendReminderToGroup(idToken, members, title, body) {
  */
 async function detectMissedForGroup(db, groupId, settings, members, tasksByKey, fines, todayKey) {
   const graceDays = Math.max(0, Number(settings.graceDays) || 0)
-  const days = buildCalendarDays(settings, members, tasksByKey, new Date(`${todayKey}T00:00:00`), CHECK_WINDOW_PAST, 0)
+  const days = includeOutstandingCheckDisputes(buildCalendarDays(settings, members, tasksByKey, new Date(`${todayKey}T00:00:00`), CHECK_WINDOW_PAST, 0), settings, members, tasksByKey, todayKey)
   const newlyFined = []
 
   for (const day of days) {
@@ -388,8 +388,10 @@ export default async function handler(req, res) {
       const cleaningOn = !!(settings.activeDays?.length && settings.startDate)
       let allDays = [], graceByMember = {}, newlyFinedByMember = {}
 
-      if (cleaningOn) {
-        const tasksByKey = await loadTasks(db, groupId)
+      const tasksByKey = await loadTasks(db, groupId)
+      const hasCheckDisputes = Object.values(tasksByKey).some(task => task.checkDispute
+        && (task.status === 'pending' || (task.status === 'missed' && task.finePending)))
+      if (cleaningOn || hasCheckDisputes) {
         const newlyFined = await detectMissedForGroup(db, groupId, settings, members, tasksByKey, fines, todayKey)
         missedDetected += newlyFined.length
 

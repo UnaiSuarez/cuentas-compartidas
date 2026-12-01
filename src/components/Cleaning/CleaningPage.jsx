@@ -25,8 +25,12 @@ const STATUS_LABEL = {
   excused: { text: '✓ Justificado', cls: 'text-blue-400' },
 }
 
-function SlotCard({ slot, selectedDate, members, isAdmin, myUid, mode, onDone, onToggleChecklistItem, onClaim, onClaimRecurring, onJustify, onVoteJustification, onAssign, onUnassign, onUndo, onDispute, onReopen, submitting }) {
+export function SlotCard({ slot, selectedDate, members, isAdmin, myUid, mode, onDone, onToggleChecklistItem, onClaim, onClaimRecurring, onJustify, onVoteJustification, onAssign, onUnassign, onUndo, onDispute, onDisputeChecks, onReopen, submitting }) {
   const [assigning, setAssigning] = useState(false)
+  const [reviewing, setReviewing] = useState(false)
+  const [selectedChecks, setSelectedChecks] = useState([])
+  const [reviewReason, setReviewReason] = useState('')
+  const [reviewError, setReviewError] = useState('')
   const member = members.find(m => m.id === slot.assignedTo)
   const Av = member ? getAvatarByKey(member.avatar) : null
   const status = STATUS_LABEL[slot.status]
@@ -74,9 +78,12 @@ function SlotCard({ slot, selectedDate, members, isAdmin, myUid, mode, onDone, o
 
       <div className="flex items-center gap-1.5 w-full sm:w-auto flex-wrap justify-start sm:justify-end">
         {slot.status === 'done' && isAdmin && (
-          <button onClick={() => onDispute(slot)} disabled={submitting} title="Poner en duda esta confirmación (por si mintió)"
-            className="p-1.5 text-slate-500 hover:text-amber-400 hover:bg-amber-500/10 rounded-lg transition-all">
-            <Flag size={14}/>
+          <button onClick={() => {
+            if (!hasChecklist) return onDispute(slot)
+            setReviewing(value => !value); setSelectedChecks([]); setReviewReason(''); setReviewError('')
+          }} disabled={submitting} aria-expanded={hasChecklist ? reviewing : undefined} title="Poner en duda checks concretos"
+            className="flex items-center gap-2 min-h-11 px-3 text-xs text-amber-300 hover:bg-amber-500/10 rounded-lg transition-all">
+            <Flag size={14}/>{hasChecklist ? 'Revisar checks' : 'Poner en duda'}
           </button>
         )}
 
@@ -178,6 +185,35 @@ function SlotCard({ slot, selectedDate, members, isAdmin, myUid, mode, onDone, o
       </div>
     </div>
 
+      {slot.status === 'done' && hasChecklist && (
+        reviewing && isAdmin ? <form className="space-y-3 border-t border-slate-700 pt-3" onSubmit={async event => {
+          event.preventDefault(); setReviewError('')
+          try { if (await onDisputeChecks(slot, selectedChecks, reviewReason)) setReviewing(false) }
+          catch (cause) { setReviewError(cause.message) }
+        }}>
+          <p className="text-sm text-slate-200">Selecciona solo los checks que no se han hecho. El resto se mantiene completado. Si el plazo ya pasó, la multa solo tendrá en cuenta los checks seleccionados.</p>
+          <fieldset className="space-y-1"><legend className="text-sm text-slate-300 mb-2">Checks que pones en duda</legend>
+            {slot.checklist.map(item => <label key={item.id} className="flex items-start gap-3 py-2 text-sm text-slate-200 cursor-pointer">
+              <input type="checkbox" disabled={submitting} checked={selectedChecks.includes(item.id)} className="mt-1 accent-amber-500"
+                onChange={event => setSelectedChecks(previous => event.target.checked ? [...previous,item.id] : previous.filter(id => id !== item.id))}/>
+              <span>{item.label}{item.tip && <span className="block mt-1 text-slate-400">{item.tip}</span>}</span>
+            </label>)}
+          </fieldset>
+          <label className="block text-sm text-slate-300">Motivo de la revisión
+            <textarea required maxLength={500} rows={2} value={reviewReason} disabled={submitting} onChange={event => setReviewReason(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-3 text-white"/>
+          </label>
+          {reviewError && <p role="alert" className="text-sm text-red-300">{reviewError}</p>}
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" disabled={submitting || !selectedChecks.length || !reviewReason.trim()} className="min-h-11 rounded-lg bg-amber-700 px-4 py-2 text-sm text-white disabled:opacity-50">Poner en duda {selectedChecks.length} {selectedChecks.length === 1 ? 'check' : 'checks'}</button>
+            <button type="button" disabled={submitting} onClick={() => setReviewing(false)} className="min-h-11 rounded-lg bg-slate-700 px-4 py-2 text-sm text-white">Cancelar revisión</button>
+          </div>
+        </form> : <details className="border-t border-slate-700 pt-2">
+          <summary className="cursor-pointer py-2 text-sm text-slate-300">Ver {slot.checklist.length} checks realizados</summary>
+          <ul className="space-y-2 py-2 text-sm text-slate-300">{slot.checklist.map(item => <li key={item.id} className="flex gap-2"><Check size={16} className="shrink-0 text-emerald-400 mt-0.5"/><span>{item.label}</span></li>)}</ul>
+        </details>
+      )}
+      {slot.task?.checkDispute && <p className="text-sm text-amber-200">Checks cuestionados por {slot.task.checkDispute.byName}: {slot.task.checkDispute.checks.map(item => item.label).join(', ')}. Motivo: {slot.task.checkDispute.reason}</p>}
+
       {/* Checklist de la zona: hasta que no estén todos los pasos marcados no se puede dar por limpia.
           Solo se muestra mientras está pendiente — al completarse pasa a 'done' sola. */}
       {slot.status === 'pending' && hasChecklist && (
@@ -210,7 +246,7 @@ export default function CleaningPage() {
   const { userProfile, groupMembers, isAdmin, cleaningTasks, cleaningActivity, cleaningSettings, fines, cleaningRecoveries } = useApp()
   const {
     tasksByKey, markDone, claimSlot, claimRecurring, addHistoricalCleaning, assignSlot, unassignSlot, undoMissed, disputeMark,
-    reopenSlot, submitJustification, voteJustification, toggleChecklistItem,
+    reopenSlot, submitJustification, voteJustification, toggleChecklistItem, disputeChecks,
     runChecks, updateCleaningSettings, submitting,
   } = useCleaning()
 
@@ -349,6 +385,7 @@ export default function CleaningPage() {
                 onUnassign={unassignSlot}
                 onUndo={undoMissed}
                 onDispute={handleDispute}
+                onDisputeChecks={disputeChecks}
                 onReopen={handleReopen}
                 submitting={submitting}
               />

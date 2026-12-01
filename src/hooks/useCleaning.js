@@ -18,10 +18,11 @@ import { db } from '../config/firebase'
 import { useApp } from '../context/AppContext'
 import { useChat } from './useChat'
 import {
-  autoAssignee, buildCalendarDays, taskKeyOf, todayStr, dateStr, slotsForDate,
+  autoAssignee, buildCalendarDays, taskKeyOf, todayStr, dateStr, slotsForDate, includeOutstandingCheckDisputes,
 } from '../utils/calculateCleaningRotation'
 import { activeFinesForTask, nextCleaningFineId } from '../utils/cleaningFines'
 import { cleaningFineSnapshot, checklistItemsForSlot } from '../utils/cleaningPenalty'
+import { disputeCleaningChecks } from '../utils/cleaningCheckDisputes'
 import {
   notifyCleaningAssigned,
   notifyCleaningMissed, notifyCleaningUnassigned, notifyCleaningJustification,
@@ -624,6 +625,22 @@ export function useCleaning() {
     }
   }
 
+  async function disputeChecks(slot, ids, reason) {
+    if (!groupId || !userProfile) return false
+    setSubmitting(true); setError(null)
+    try {
+      await disputeCleaningChecks(db, groupId, slot.taskKey, slot.assignedTo,
+        checklistItemsForSlot(slot, cleaningSettings), ids, reason, userProfile)
+      const daysLate = differenceInCalendarDays(new Date(`${todayStr()}T00:00:00`), new Date(`${slot.date}T00:00:00`))
+      if (daysLate > Math.max(0, Number(cleaningSettings.graceDays) || 0)) await handleMissed(slot)
+      // La tarea y su actividad ya quedaron guardadas incluso si falla el aviso.
+      try { await sendSystemMessage(`🚩 ${userProfile.name} puso en duda ${ids.length} checks de ${slot.zoneLabel} del ${slot.date}: ${reason.trim()}. Los demás checks se conservan.`) }
+      catch (cause) { console.warn('[cleaning] Revisión guardada; falló el aviso:', cause.message) }
+      return true
+    } catch (cause) { setError(cause.message); throw cause }
+    finally { setSubmitting(false) }
+  }
+
   /**
    * Deshace una zona ya marcada como hecha (por error, o para repetirla) —
    * a diferencia de disputeMark (solo admin, "creo que mintió"), esta la
@@ -668,10 +685,10 @@ export function useCleaning() {
 
     const today = todayStr()
     const graceDays = Math.max(0, Number(cleaningSettings.graceDays) || 0)
-    const days = buildCalendarDays(
+    const days = includeOutstandingCheckDisputes(buildCalendarDays(
       cleaningSettings, groupMembers, tasksByKey,
       new Date(), CHECK_WINDOW_PAST, CHECK_WINDOW_NEXT
-    )
+    ), cleaningSettings, groupMembers, tasksByKey, today)
 
     for (const day of days) {
       // Margen de gracia: días de retraso tolerados antes de contar como fallo
@@ -700,7 +717,7 @@ export function useCleaning() {
   return {
     tasksByKey,
     markDone, claimSlot, claimRecurring, addHistoricalCleaning, assignSlot, unassignSlot, undoMissed, disputeMark,
-    reopenSlot, submitJustification, voteJustification, toggleChecklistItem,
+    reopenSlot, submitJustification, voteJustification, toggleChecklistItem, disputeChecks,
     runChecks,
     updateCleaningSettings,
     submitting, error, setError,

@@ -23,13 +23,20 @@ export default function CleaningRecoveryPanel({ fines, recoveries, members, myUi
   const rows = [...candidates, ...recoveries.filter(recovery => !candidateKeys.has(recovery.turnKey))]
     .sort((a, b) => b.date.localeCompare(a.date))
   if (!rows.length) return null
+  const activeCount = rows.filter(row => {
+    const request = recoveries.find(item => item.turnKey === row.turnKey)
+    return request ? request.status === 'pending' : now <= (row.deadlineMillis ?? timestampMillis(row.deadlineAt))
+  }).length
   const nameOf = id => members.find(member => member.id === id)?.name || 'Miembro que debe revisar'
   return (
-    <section className="glass rounded-2xl p-5 space-y-4" aria-label="Recuperación parcial de multas">
-      <div>
-        <h3 className="text-white font-semibold text-sm">Recuperar parte de una multa</h3>
+    <section className="glass rounded-2xl p-5" aria-label="Recuperación parcial de multas">
+      <details key={activeCount ? 'active' : 'history'}>
+        <summary className="cursor-pointer py-2 text-sm text-white">
+          <span className="font-semibold">Recuperaciones de multas</span>
+          <span className="block mt-1 text-slate-300">{activeCount ? `${activeCount} ${activeCount === 1 ? 'activa' : 'activas'}` : 'Sin asuntos activos'} · {rows.length - activeCount} en el historial</span>
+        </summary>
+        <div className="space-y-4 mt-3">
         <p className="text-sm text-slate-300 mt-1">Completa los mínimos dentro del plazo. Cada turno conserva las condiciones acordadas al multar. La reducción no reinicia la racha.</p>
-      </div>
       {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
       <div className="divide-y divide-slate-700">
         {rows.map(basis => {
@@ -50,11 +57,12 @@ export default function CleaningRecoveryPanel({ fines, recoveries, members, myUi
             : recovery?.status === 'rejected' ? 'Recuperación rechazada'
               : recovery ? 'Pendiente de revisión' : expired ? 'Plazo de recuperación terminado' : 'Recuperación disponible'
           return (
-            <div key={basis.turnKey} className="py-4 space-y-3">
-              <div className="flex flex-wrap justify-between gap-2 text-sm">
-                <p className="text-white font-medium">{basis.memberName} · turno del {formatDate(new Date(`${basis.date}T12:00:00`))}</p>
-                <span className={recovery?.status === 'approved' ? 'text-emerald-300' : 'text-amber-300'}>{statusText}</span>
-              </div>
+            <details key={`${basis.turnKey}_${recovery?.status || 'available'}`} className="py-2">
+              <summary className="cursor-pointer py-3 text-sm text-white">
+                <span className="font-medium">{basis.memberName} · {formatDate(new Date(`${basis.date}T12:00:00`))}</span>
+                <span className={`block mt-1 ${recovery?.status === 'approved' ? 'text-emerald-300' : 'text-amber-300'}`}>{statusText} · {formatCurrency(currentTotal)}</span>
+              </summary>
+              <div className="space-y-3 pb-3">
               <p className="text-xs text-slate-300">{recovery?.status === 'rejected'
                 ? `Multa original: ${formatCurrency(basis.originalTotal)}. Descuento solicitado: ${formatCurrency(basis.discountTotal)}, no aplicado. Importe actual: ${formatCurrency(currentTotal)}.`
                 : `Multa original: ${formatCurrency(basis.originalTotal)} · reducción ${recovery?.status === 'approved' ? 'aprobada' : 'posible'}: ${formatCurrency(basis.discountTotal)} (${basis.discountPercent} %) · importe final ${recovery?.status === 'approved' ? '' : 'si se aplica'}: ${formatCurrency(finalTotal)}.`}</p>
@@ -121,10 +129,13 @@ export default function CleaningRecoveryPanel({ fines, recoveries, members, myUi
               )}
               {recovery?.status === 'approved' && <div className="space-y-2 text-sm text-emerald-300"><p>{recovery.adminResolution ? `Validada por ${recovery.adminResolution.byName} como administrador.` : requiresReview ? 'Aprobada por los demás.' : 'Aplicada sin revisión según las condiciones del turno.'} Original {formatCurrency(recovery.originalTotal)} · descuento de recuperación {formatCurrency(recovery.discountTotal)} · importe actual tras ajustes o anulaciones {formatCurrency(currentTotal)}. El incumplimiento se conserva en la racha.</p>
                 {recovery.adminResolution && <p>Motivo: {recovery.adminResolution.reason} · {new Date(timestampMillis(recovery.adminResolution.at)).toLocaleString('es-ES')}</p>}</div>}
-            </div>
+              </div>
+            </details>
           )
         })}
       </div>
+        </div>
+      </details>
     </section>
   )
 }

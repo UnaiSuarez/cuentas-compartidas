@@ -233,3 +233,20 @@ test('cron: usa el importe neto tras aprobar una recuperación, igual que la int
   assert.equal(sent.length, 1)
   assert.match(sent[0].body, /Debes 60€ al grupo/)
 })
+
+test('cron: revisión antigua fuera de ventana multa solo el check cuestionado y reintenta', async t => {
+  const {documents,invoke}=await runCron(t,{
+    failFineWrites:1,
+    cleaningSettings:{mode:'manual',activeDays:[],startDate:'2026-10-01',graceDays:0,zones:[],penalty:{fine:true,enabled:false,fineAmount:2}},
+    tasks:[{date:'2026-10-01',slotId:'kitchen',zoneLabel:'Cocina',assignedTo:'alice',status:'pending',checkDispute:{by:'admin'},
+      checklistItems:[{id:'floor',label:'Suelo'},{id:'sink',label:'Fregadero'}],checklist:{floor:{checked:false},sink:{checked:true}}}],
+  })
+  const taskKey='groups/home/cleaningTasks/2026-10-01_kitchen'
+  assert.equal(documents.get(taskKey).finePending,true)
+  await invoke()
+  assert.equal(documents.get(taskKey).finePending,false)
+  const fine=documents.get('groups/home/fines/2026-10-01_kitchen')
+  assert.equal(fine.amount,2)
+  assert.equal(fine.pendingCount,1)
+  assert.deepEqual(fine.pendingChecks.map(item=>item.id),['floor'])
+})

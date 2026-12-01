@@ -5,6 +5,7 @@ import { format } from 'date-fns'
 import { es } from 'date-fns/locale'
 
 const EVENT = {
+  checks_disputed: { label: 'puso en duda checks concretos', Icon: Flag, color: 'text-amber-300' },
   recovery_admin_approved: { label: 'validó una recuperación como administrador', Icon: Check, color: 'text-blue-300' },
   recovery_submitted: { label: 'solicitó recuperar parte de una multa', Icon: FileText, color: 'text-amber-400' },
   recovery_vote: { label: 'confirmó los mínimos de recuperación', Icon: ThumbsUp, color: 'text-emerald-400' },
@@ -69,6 +70,7 @@ export default function CleaningActivityLog({ activity, members }) {
                         <p className="truncate text-xs text-slate-500">{event.zoneLabel} ({day}) · {timestamp}</p>
                         {event.type === 'reassigned' && <p className="text-xs text-slate-500">{memberName(event.previousAssignedTo)} → {memberName(event.assignedTo)}</p>}
                         {event.reason && <p className="mt-1 text-xs text-amber-200/80">“{event.reason}”</p>}
+                        {event.checkLabels?.length > 0 && <p className="mt-1 text-xs text-slate-300">Checks: {event.checkLabels.join(', ')}</p>}
                       </div>
                     </div>
                   </div>
