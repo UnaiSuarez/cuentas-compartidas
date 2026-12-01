@@ -64,3 +64,9 @@ Ampliación posterior a `0e44e9a`:
 - La web y las funciones de Vercel siguen sin desplegarse. La función está disponible en el código local; las funciones remotas necesitan su correspondiente despliegue para usar el importe neto en avisos.
 
 Reglas del 1 de diciembre publicadas y compiladas en Firebase: versión activa Hoy · 12:01 p.m., hash31 2532292806, 13065 caracteres normalizados. Incluye procesamiento de revisiones antiguas y reintentos incluso sin días activos configurados.
+
+### Dudas de otros miembros — 1 de diciembre de 2026
+Cualquier miembro puede plantear una duda con motivo sobre uno o varios checks de una zona marcada como hecha. La solicitud no cambia los checks ni cobra una multa: queda en la sección plegable Dudas sobre checks. El administrador puede aceptar o descartar con motivo. Aceptar deja pendientes solo esos checks y aplica la penalización correspondiente si venció el margen; descartar conserva la tarea. Se guardan autor, motivos y resolución, sin modificar importes históricos. Se admite una solicitud por persona, zona y fecha; una tarea reasignada o completada de nuevo exige revisar/descartar la solicitud antigua. El admin conserva su corrección directa de checks.
+Colección cleaningCheckReviews: autoría propia al crear, solo admin resuelve pending a accepted/rejected, sin editar después los motivos o la resolución. Actividad registrada en la misma transacción. Pruebas unitarias/de acciones: 51; prueba adicional de reglas contra emulador demo, y flujo visual a 320/390/1280 px con datos ficticios.
+
+Reglas de dudas publicadas y compiladas el 1 de diciembre: versión activa Hoy · 12:17 p.m., hash31 1350223482 y 15339 caracteres normalizados. Prueba final de reglas contra emulador aprobada.

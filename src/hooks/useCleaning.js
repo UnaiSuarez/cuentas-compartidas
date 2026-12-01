@@ -7,11 +7,11 @@
  * Ver utils/calculateCleaningRotation.js para la resolución de asignado por defecto.
  */
 
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import {
   doc, setDoc, updateDoc, deleteField,
   collection, addDoc, getDocs, serverTimestamp,
-  runTransaction, writeBatch,
+  runTransaction, writeBatch, onSnapshot,
 } from 'firebase/firestore'
 import { addDays, getISODay, differenceInCalendarDays } from 'date-fns'
 import { db } from '../config/firebase'
@@ -22,7 +22,7 @@ import {
 } from '../utils/calculateCleaningRotation'
 import { activeFinesForTask, nextCleaningFineId } from '../utils/cleaningFines'
 import { cleaningFineSnapshot, checklistItemsForSlot } from '../utils/cleaningPenalty'
-import { disputeCleaningChecks } from '../utils/cleaningCheckDisputes'
+import { disputeCleaningChecks, reportCleaningChecks, resolveCleaningCheckReview } from '../utils/cleaningCheckDisputes'
 import {
   notifyCleaningAssigned,
   notifyCleaningMissed, notifyCleaningUnassigned, notifyCleaningJustification,
@@ -39,6 +39,14 @@ export function useCleaning() {
   const { sendSystemMessage } = useChat()
   const [submitting, setSubmitting] = useState(false)
   const [error,      setError]      = useState(null)
+  const [checkReviewState, setCheckReviewState] = useState({ groupId: null, reviews: [] })
+  const checkReviews = checkReviewState.groupId === groupId ? checkReviewState.reviews : []
+  useEffect(() => {
+    if (!groupId) return
+    return onSnapshot(collection(db, 'groups', groupId, 'cleaningCheckReviews'),
+      snap => setCheckReviewState({ groupId, reviews: snap.docs.map(item => ({ id: item.id, ...item.data() })) }),
+      cause => setError(`No se pudieron cargar las dudas: ${cause.message}`))
+  }, [groupId])
 
   const tasksByKey = {}
   cleaningTasks.forEach(t => { tasksByKey[taskKeyOf(t.date, t.slotId)] = t })
@@ -641,6 +649,31 @@ export function useCleaning() {
     finally { setSubmitting(false) }
   }
 
+  async function reportChecks(slot, ids, reason) {
+    if (!groupId || !userProfile) return false
+    setSubmitting(true); setError(null)
+    try {
+      await reportCleaningChecks(db, groupId, slot.taskKey, slot.assignedTo,
+        checklistItemsForSlot(slot, cleaningSettings), ids, reason, userProfile)
+      return true
+    } catch (cause) { setError(cause.message); throw cause }
+    finally { setSubmitting(false) }
+  }
+
+  async function resolveCheckReview(reportId, accept, reason) {
+    if (!groupId || !userProfile) return false
+    setSubmitting(true); setError(null)
+    try {
+      const report = await resolveCleaningCheckReview(db, groupId, reportId, userProfile, accept, reason)
+      const daysLate = differenceInCalendarDays(new Date(`${todayStr()}T00:00:00`), new Date(`${report.date}T00:00:00`))
+      if (accept && daysLate > Math.max(0, Number(cleaningSettings.graceDays) || 0)) {
+        await handleMissed({ ...report, taskKey: report.taskKey })
+      }
+      return true
+    } catch (cause) { setError(cause.message); throw cause }
+    finally { setSubmitting(false) }
+  }
+
   /**
    * Deshace una zona ya marcada como hecha (por error, o para repetirla) —
    * a diferencia de disputeMark (solo admin, "creo que mintió"), esta la
@@ -717,7 +750,7 @@ export function useCleaning() {
   return {
     tasksByKey,
     markDone, claimSlot, claimRecurring, addHistoricalCleaning, assignSlot, unassignSlot, undoMissed, disputeMark,
-    reopenSlot, submitJustification, voteJustification, toggleChecklistItem, disputeChecks,
+    reopenSlot, submitJustification, voteJustification, toggleChecklistItem, disputeChecks, reportChecks, resolveCheckReview, checkReviews,
     runChecks,
     updateCleaningSettings,
     submitting, error, setError,

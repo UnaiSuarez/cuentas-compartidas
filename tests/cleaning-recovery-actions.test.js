@@ -29,11 +29,66 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
 } })
 const { submitCleaningRecovery, reviewCleaningRecovery, approveCleaningRecoveryAsAdmin } = await import('../src/utils/cleaningRecoveryActions.js')
 const { adjustCleaningFine } = await import('../src/utils/cleaningFineAdjustments.js')
-const { disputeCleaningChecks } = await import('../src/utils/cleaningCheckDisputes.js')
+const { disputeCleaningChecks, reportCleaningChecks, resolveCleaningCheckReview } = await import('../src/utils/cleaningCheckDisputes.js')
 hooks.deregister()
 const now = Date.parse('2026-11-02T12:00:00Z')
 const turnKey = '2026-11-01_a'
 const recoveryPath = `groups/home/cleaningRecoveries/${turnKey}`
+
+const reviewActor = { id: 'b', name: 'Bea' }
+const reviewAdmin = { id: 'a', name: 'Ana' }
+const reviewTaskKey = '2026-11-01_kitchen'
+const reviewTaskPath = `groups/home/cleaningTasks/${reviewTaskKey}`
+const reviewChecks = [{ id: 'floor', label: 'Suelo' }, { id: 'sink', label: 'Fregadero' }]
+
+function reviewFixture(t) {
+  const { documents } = fixture(t)
+  documents.get('groups/home').createdBy = 'a'
+  const task = documents.get(reviewTaskPath)
+  task.status = 'done'
+  task.doneBy = 'a'
+  return documents
+}
+
+test('miembro plantea duda sin tocar tarea ni multa; admin acepta solo checks seleccionados', async t => {
+  const documents = reviewFixture(t)
+  const original = structuredClone(documents.get(reviewTaskPath))
+  const reportId = await reportCleaningChecks({}, 'home', reviewTaskKey, 'a', reviewChecks, ['floor'], 'Hay suciedad', reviewActor)
+  assert.deepEqual(documents.get(reviewTaskPath), original)
+  const reportPath = `groups/home/cleaningCheckReviews/${reportId}`
+  assert.equal(documents.get(reportPath).status, 'pending')
+  await assert.rejects(resolveCleaningCheckReview({}, 'home', reportId, reviewActor, true, 'Confirmado'), /Solo el administrador/)
+  await assert.rejects(resolveCleaningCheckReview({}, 'home', reportId, reviewAdmin, true, ' '), /motivo/)
+  await resolveCleaningCheckReview({}, 'home', reportId, reviewAdmin, true, 'Comprobado en persona')
+  const saved = documents.get(reviewTaskPath)
+  assert.equal(saved.checklist.floor.checked, false)
+  assert.equal(saved.checklist.sink.checked, true)
+  assert.equal(saved.checklistItems.length, 2)
+  assert.equal(saved.checkDispute.reviewId, reportId)
+  assert.equal(documents.get(reportPath).resolution.by, 'a')
+  assert.equal(documents.get(reportPath).reason, 'Hay suciedad')
+  assert.equal(documents.get('groups/home/fines/fine').amount, 12)
+  await assert.rejects(resolveCleaningCheckReview({}, 'home', reportId, reviewAdmin, false, 'Cambiar decisión'), /ya está resuelta/)
+})
+
+test('descartar conserva tarea; valida motivos, miembros, duplicados y cambios de asignación', async t => {
+  const documents = reviewFixture(t)
+  await assert.rejects(reportCleaningChecks({}, 'home', reviewTaskKey, 'a', reviewChecks, ['floor'], ' ', reviewActor), /motivo/)
+  await assert.rejects(reportCleaningChecks({}, 'home', reviewTaskKey, 'a', reviewChecks, ['floor'], 'Suciedad', {id:'outsider'}), /pertenecer/)
+  const id = await reportCleaningChecks({}, 'home', reviewTaskKey, 'a', reviewChecks, ['floor'], 'Suciedad', reviewActor)
+  await assert.rejects(reportCleaningChecks({}, 'home', reviewTaskKey, 'a', reviewChecks, ['floor'], 'Otra', reviewActor), /Ya has planteado/)
+  const original = structuredClone(documents.get(reviewTaskPath))
+  await resolveCleaningCheckReview({}, 'home', id, reviewAdmin, false, 'Se ha comprobado que sí está hecho')
+  assert.deepEqual(documents.get(reviewTaskPath), original)
+  const thirdId = await reportCleaningChecks({}, 'home', reviewTaskKey, 'a', reviewChecks, ['sink'], 'No está limpio', {id:'c',name:'Carlos'})
+  documents.get(reviewTaskPath).doneAt = new Date(now + DAY_MS)
+  await assert.rejects(resolveCleaningCheckReview({}, 'home', thirdId, reviewAdmin, true, 'Validar otra confirmación'), /ha cambiado/)
+  delete documents.get(reviewTaskPath).doneAt
+  documents.get(reviewTaskPath).assignedTo = 'b'
+  await assert.rejects(resolveCleaningCheckReview({}, 'home', thirdId, reviewAdmin, true, 'Validar'), /ha cambiado/)
+  assert.equal(documents.get(`groups/home/cleaningCheckReviews/${thirdId}`).status, 'pending')
+  await resolveCleaningCheckReview({}, 'home', thirdId, reviewAdmin, false, 'La asignación ya cambió')
+})
 
 function fixture(t, finePending = false) {
   const fine = { id: 'fine', amount: 12, memberId: 'a', memberName: 'Ana', turnKey, date: '2026-11-01', status: 'active', createdAt: new Date(now),

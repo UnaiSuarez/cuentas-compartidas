@@ -5,6 +5,9 @@ import { format } from 'date-fns'
 import { es } from 'date-fns/locale'
 
 const EVENT = {
+  check_review_submitted: { label: 'planteó una duda sobre checks', Icon: Flag, color: 'text-amber-300' },
+  check_review_accepted: { label: 'aceptó una duda sobre checks', Icon: Check, color: 'text-amber-300' },
+  check_review_rejected: { label: 'descartó una duda sobre checks', Icon: X, color: 'text-slate-300' },
   checks_disputed: { label: 'puso en duda checks concretos', Icon: Flag, color: 'text-amber-300' },
   recovery_admin_approved: { label: 'validó una recuperación como administrador', Icon: Check, color: 'text-blue-300' },
   recovery_submitted: { label: 'solicitó recuperar parte de una multa', Icon: FileText, color: 'text-amber-400' },

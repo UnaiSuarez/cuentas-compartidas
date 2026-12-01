@@ -6,7 +6,7 @@ import { adjustCleaningFine } from '../src/utils/cleaningFineAdjustments.js'
 import { submitCleaningRecovery, reviewCleaningRecovery, approveCleaningRecoveryAsAdmin } from '../src/utils/cleaningRecoveryActions.js'
 import { attachApprovedRecoveries } from '../src/utils/cleaningRecovery.js'
 import { fineNetAmount } from '../src/utils/cleaningFines.js'
-import { disputeCleaningChecks } from '../src/utils/cleaningCheckDisputes.js'
+import { disputeCleaningChecks, reportCleaningChecks, resolveCleaningCheckReview } from '../src/utils/cleaningCheckDisputes.js'
 
 // Opt-in: use only the disposable local demo emulator, never production.
 test('reglas reales: ajustes solo admin, historial inmutable, aprobación opcional congelada y sin autovotos', {
@@ -95,6 +95,30 @@ test('reglas reales: ajustes solo admin, historial inmutable, aprobación opcion
     assert.equal(disputed.checklist.floor.checked,false)
     assert.equal('doneBy' in disputed,false)
     await denied(updateDoc(ref(member,'cleaningTasks',taskKey),{'checkDispute.reason':'Borrar motivo'}))
+
+    const reportTaskKey = '2026-11-19_kitchen'
+    const checks = [{id:'floor',label:'Suelo'},{id:'sink',label:'Fregadero'}]
+    await setDoc(ref(admin,'cleaningTasks',reportTaskKey), {date:'2026-11-19',slotId:'kitchen',assignedTo:'a',status:'done',doneBy:'a'})
+    const reportId = await reportCleaningChecks(member, groupId, reportTaskKey, 'a', checks, ['floor'], 'Suelo sucio', {id:'b',name:'Bea'})
+    const reportRef = ref(member,'cleaningCheckReviews',reportId)
+    const report = (await getDoc(reportRef)).data()
+    assert.equal((await getDoc(ref(admin,'cleaningTasks',reportTaskKey))).data().status, 'done')
+    await denied(setDoc(ref(member,'cleaningCheckReviews',`${reportTaskKey}_c`), {...report,reportedBy:'c',createdAt:serverTimestamp()}))
+    await denied(updateDoc(reportRef, {reason:'Cambiar denuncia'}))
+    await denied(updateDoc(reportRef, {status:'accepted',resolution:{by:'b',byName:'Bea',reason:'Aprobarme',at:serverTimestamp()}}))
+    await resolveCleaningCheckReview(admin, groupId, reportId, {id:'a',name:'Ana'}, true, 'Comprobado')
+    const reviewed = (await getDoc(ref(admin,'cleaningTasks',reportTaskKey))).data()
+    assert.equal(reviewed.checklist.floor.checked, false)
+    assert.equal(reviewed.checklist.sink.checked, true)
+    assert.equal((await getDoc(reportRef)).data().status, 'accepted')
+    await denied(updateDoc(ref(admin,'cleaningCheckReviews',reportId), {'resolution.reason':'Reescribir historial'}))
+
+    const rejectKey = '2026-11-18_kitchen'
+    await setDoc(ref(admin,'cleaningTasks',rejectKey), {date:'2026-11-18',slotId:'kitchen',assignedTo:'a',status:'done',checklistItems:checks})
+    const rejectId = await reportCleaningChecks(third, groupId, rejectKey, 'a', checks, ['sink'], 'Hay restos', {id:'c',name:'Carlos'})
+    await resolveCleaningCheckReview(admin, groupId, rejectId, {id:'a',name:'Ana'}, false, 'Ya estaba limpio')
+    assert.equal((await getDoc(ref(admin,'cleaningTasks',rejectKey))).data().status, 'done')
+    assert.equal((await getDoc(ref(admin,'cleaningCheckReviews',rejectId))).data().status, 'rejected')
   } finally {
     await Promise.all(databases.map(terminate))
     await Promise.all(apps.map(deleteApp))

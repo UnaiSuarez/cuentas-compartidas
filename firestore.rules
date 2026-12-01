@@ -210,6 +210,52 @@ service cloud.firestore {
         allow delete: if taskMember() && (!('checkDispute' in resource.data) || taskAdmin());
       }
 
+      match /cleaningCheckReviews/{reviewId} {
+        function member() {
+          return request.auth != null && request.auth.uid in
+            get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+        }
+        function admin() {
+          return member() && request.auth.uid ==
+            get(/databases/$(database)/documents/groups/$(groupId)).data.createdBy;
+        }
+        function task() {
+          return get(/databases/$(database)/documents/groups/$(groupId)/cleaningTasks/$(request.resource.data.taskKey)).data;
+        }
+        allow read: if member();
+        allow create: if member()
+          && request.resource.data.keys().hasOnly(['taskKey', 'date', 'slotId', 'zoneId', 'zoneLabel', 'assignedTo',
+            'checks', 'checklistItems', 'reason', 'reportedBy', 'reportedByName', 'status', 'taskDoneAt', 'createdAt'])
+          && request.resource.data.reportedBy == request.auth.uid
+          && request.resource.data.reportedByName is string
+          && request.resource.data.taskKey is string
+          && reviewId == request.resource.data.taskKey + '_' + request.auth.uid
+          && request.resource.data.status == 'pending'
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.reason is string
+          && request.resource.data.reason.size() > 0 && request.resource.data.reason.size() <= 500
+          && request.resource.data.checks is list
+          && request.resource.data.checks.size() > 0 && request.resource.data.checks.size() <= 50
+          && request.resource.data.checklistItems is list && request.resource.data.checklistItems.size() > 0
+          && task().status == 'done'
+          && request.resource.data.taskDoneAt == task().get('doneAt', null)
+          && request.resource.data.assignedTo == task().assignedTo
+          && request.resource.data.date == task().date && request.resource.data.slotId == task().slotId;
+        allow update: if admin()
+          && resource.data.status == 'pending'
+          && request.resource.data.status in ['accepted', 'rejected']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'resolution'])
+          && request.resource.data.resolution.keys().hasOnly(['by', 'byName', 'reason', 'at'])
+          && request.resource.data.resolution.by == request.auth.uid
+          && request.resource.data.resolution.byName is string
+          && request.resource.data.resolution.reason is string
+          && request.resource.data.resolution.reason.size() > 0
+          && request.resource.data.resolution.reason.size() <= 500
+          && request.resource.data.resolution.at == request.time
+          && (request.resource.data.status == 'rejected'
+            || getAfter(/databases/$(database)/documents/groups/$(groupId)/cleaningTasks/$(resource.data.taskKey)).data.checkDispute.reviewId == reviewId);
+      }
+
       match /cleaningActivity/{eventId} {
         allow read, write: if request.auth != null
           && request.auth.uid in
