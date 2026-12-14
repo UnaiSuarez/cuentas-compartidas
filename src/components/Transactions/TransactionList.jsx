@@ -9,6 +9,7 @@ import { useApp }                      from '../../context/AppContext'
 import { useTransactions }             from '../../hooks/useTransactions'
 import { useSettlement }               from '../../hooks/useSettlement'
 import { formatCurrency, formatDate }  from '../../utils/formatters'
+import { compareTransactions, transactionRunningBalances } from '../../utils/transactionHistory'
 import { addRipple, addHoverParticles, staggerReveal } from '../../utils/animeHelpers'
 import TransactionForm                 from './TransactionForm'
 import RecurringTransactionsPanel      from './RecurringTransactionsPanel'
@@ -51,18 +52,6 @@ function AnimatedButton({ onClick, className, children, 'data-tutorial': dataTut
   )
 }
 
-/** Fecha de la transacción (la que se eligió en el formulario) */
-function getTxDate(tx) {
-  return tx.date?.toDate ? tx.date.toDate().getTime() : new Date(tx.date).getTime()
-}
-
-/** Cuándo se añadió el registro (fallback a la fecha si no hay createdAt) */
-function getTxCreatedAt(tx) {
-  if (tx.createdAt?.toDate) return tx.createdAt.toDate().getTime()
-  if (tx.createdAt)         return new Date(tx.createdAt).getTime()
-  return getTxDate(tx)
-}
-
 /** Formatea Date → "YYYY-MM-DD" para input[type=date] */
 function toInputDate(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -93,6 +82,7 @@ export default function TransactionList() {
   const listRef = useRef(null)
 
   const getMemberName = useCallback(id => groupMembers.find(m => m.id === id)?.name || '—', [groupMembers])
+  const runningBalances = useMemo(() => transactionRunningBalances(transactions), [transactions])
 
   // ── Filtrado
   const filtered = useMemo(() => {
@@ -132,14 +122,8 @@ export default function TransactionList() {
   // ── Ordenación: por fecha del gasto o por cuándo se añadió, con desempate
   // por el otro criterio (así dos gastos del mismo día quedan por orden de alta)
   const sorted = useMemo(() => {
-    const primary   = sortBy === 'added' ? getTxCreatedAt : getTxDate
-    const secondary = sortBy === 'added' ? getTxDate : getTxCreatedAt
     const dir = sortOrder === 'newest' ? -1 : 1
-    return [...filtered].sort((a, b) => {
-      const diff = (primary(a) - primary(b)) * dir
-      if (diff !== 0) return diff
-      return secondary(b) - secondary(a)
-    })
+    return [...filtered].sort((a, b) => compareTransactions(a, b, sortBy) * dir)
   }, [filtered, sortOrder, sortBy])
 
   // ── Recorte visual (no afecta a los cálculos de saldo, que usan siempre
@@ -436,6 +420,7 @@ export default function TransactionList() {
           ? `Mostrando ${visible.length} de ${sorted.length} resultados`
           : `${sorted.length} resultado${sorted.length !== 1 ? 's' : ''}`}
       </p>
+      <p className="text-xs text-slate-400">El saldo bajo cada importe incluye todo el historial y sigue la fecha del movimiento.</p>
 
       {/* ── Lista */}
       {sorted.length === 0 ? (
@@ -500,6 +485,10 @@ export default function TransactionList() {
                 <div className="col-start-2 text-left sm:text-right shrink-0">
                   <p className={`font-bold tabular-nums text-sm ${amountColor}`}>
                     {isIncome ? '+' : '-'}{formatCurrency(tx.amount)}
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-400 tabular-nums"
+                    title={isExternal ? 'Saldo de la cuenta: este gasto externo no sale del fondo común.' : 'Saldo de la cuenta después de este movimiento, por fecha.'}>
+                    Saldo: {formatCurrency(runningBalances.get(tx.id) ?? 0)}
                   </p>
                 </div>
 
