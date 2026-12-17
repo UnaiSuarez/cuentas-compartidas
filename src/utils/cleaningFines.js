@@ -33,5 +33,6 @@ export function fineNetAmount(fine) {
   const discount = Math.round((Number(fine.approvedRecovery?.discountAmount) || 0) * 100)
   const recovered = Math.max(0, original - Math.max(0, Math.min(original, discount)))
   const cap = fine.adminAdjustment?.amountCents
-  return (Number.isSafeInteger(cap) && cap >= 0 ? Math.min(recovered, cap) : recovered) / 100
+  const capped = Number.isSafeInteger(cap) && cap >= 0 ? Math.min(recovered, cap) : recovered
+  return Math.max(0, capped - (Number.isSafeInteger(fine.rewardDiscountCents) ? Math.max(0, fine.rewardDiscountCents) : 0)) / 100
 }

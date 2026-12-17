@@ -51,11 +51,12 @@ const hooks = registerHooks({
 const { default: handler } = await import('../api/daily-reminders.js')
 hooks.deregister()
 
-async function runCron(t, { transactions = [], fines = [], tasks = [], recoveries = [], cleaningSettings, failFineWrites = 0 } = {}) {
+async function runCron(t, { transactions = [], fines = [], tasks = [], recoveries = [], cleaningSettings, rewardSettings, failFineWrites = 0 } = {}) {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-02T12:00:00Z') })
   const member = { id: 'alice', name: 'Alice', telegramChatId: 123 }
   const documents = new Map([
     ['users/alice', member],
+    ...(rewardSettings ? [['groups/home/cleaningRewardSettings/main', rewardSettings]] : []),
     ['groups/home', { memberIds: ['alice'], cleaningSettings }],
     ...transactions.map((tx, i) => [`groups/home/transactions/${i}`, tx]),
     ...fines.map((fine, i) => [`groups/home/fines/${i}`, fine]),
@@ -63,7 +64,7 @@ async function runCron(t, { transactions = [], fines = [], tasks = [], recoverie
     ...recoveries.map(recovery => [`groups/home/cleaningRecoveries/${recovery.id}`, recovery]),
   ])
   const snapshot = ref => ({
-    id: ref.split('/').at(-1), exists: () => documents.has(ref),
+    id: ref.split('/').at(-1), ref: { path: ref, id: ref.split('/').at(-1) }, exists: () => documents.has(ref),
     data: () => structuredClone(documents.get(ref)),
   })
   globalThis.__cronTest = {
@@ -102,6 +103,18 @@ async function runCron(t, { transactions = [], fines = [], tasks = [], recoverie
   await invoke(failFineWrites > 0)
   return { sent, documents, invoke, member }
 }
+
+test('cron registra racha una vez y usa compensaciones netas en avisos', async t => {
+  const {documents,invoke,sent}=await runCron(t,{
+    fines:[{id:'old',taskKey:'old',memberId:'alice',amount:60,status:'active',date:'2026-10-01'}],
+    tasks:[{date:'2026-10-20',slotId:'kitchen',assignedTo:'alice',status:'done',doneAt:new Date('2026-10-20T12:00:00Z')}],
+    cleaningSettings:{mode:'manual',activeDays:[],zones:[],startDate:'2026-10-19'},
+    rewardSettings:{tasks:[],streak:{enabled:true,startsOn:'2026-10-19',version:'test',weeks:1,amountCents:500}},
+  })
+  assert.match(sent[0].body,/Debes 55€ al grupo/)
+  await invoke()
+  assert.equal([...documents.keys()].filter(key=>key.startsWith('groups/home/cleaningRewards/')).length,1)
+})
 
 test('el aviso usa el saldo de la interfaz, sin multas anuladas ni duplicadas', async t => {
   const transactions = [{ type: 'income', amount: 120, paidBy: 'alice' }]

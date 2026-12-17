@@ -7,6 +7,8 @@ import { submitCleaningRecovery, reviewCleaningRecovery, approveCleaningRecovery
 import { attachApprovedRecoveries } from '../src/utils/cleaningRecovery.js'
 import { fineNetAmount } from '../src/utils/cleaningFines.js'
 import { disputeCleaningChecks, reportCleaningChecks, resolveCleaningCheckReview } from '../src/utils/cleaningCheckDisputes.js'
+import { saveRewardSettings, submitExtraTask, reviewExtraTask, disputeExtraTask, resolveExtraDispute, syncStreakRewards } from '../src/utils/cleaningRewardActions.js'
+import { defaultRewardSettings, attachCleaningRewards } from '../src/utils/cleaningRewards.js'
 
 // Opt-in: use only the disposable local demo emulator, never production.
 test('reglas reales: ajustes solo admin, historial inmutable, aprobación opcional congelada y sin autovotos', {
@@ -119,6 +121,34 @@ test('reglas reales: ajustes solo admin, historial inmutable, aprobación opcion
     await resolveCleaningCheckReview(admin, groupId, rejectId, {id:'a',name:'Ana'}, false, 'Ya estaba limpio')
     assert.equal((await getDoc(ref(admin,'cleaningTasks',rejectKey))).data().status, 'done')
     assert.equal((await getDoc(ref(admin,'cleaningCheckReviews',rejectId))).data().status, 'rejected')
+    await saveRewardSettings(admin,groupId,{id:'a',name:'Ana'},defaultRewardSettings())
+    await denied(setDoc(ref(member,'cleaningRewardSettings','main'),defaultRewardSettings()))
+    await setDoc(ref(admin,'fines','reward-fine'),{memberId:'b',memberName:'Bea',amount:12,status:'active',taskKey:'reward-task',date:'2026-10-01',createdAt:serverTimestamp()})
+    const extraId=await submitExtraTask(member,groupId,{id:'b',name:'Bea'},'oven','Horno y bandejas completos hoy')
+    const extraRef=ref(member,'cleaningRewards',extraId)
+    const extra=(await getDoc(extraRef)).data()
+    await denied(updateDoc(extraRef,{status:'approved',allocations:{'reward-fine':500},appliedCents:500,resolution:{by:'b',byName:'Bea',reason:'Me apruebo',at:serverTimestamp()}}))
+    await denied(updateDoc(extraRef,{amountCents:999999}))
+    await reviewExtraTask(admin,groupId,{id:'a',name:'Ana'},extraId,true,'Horno comprobado')
+    let reward={id:extraId,...(await getDoc(extraRef)).data()}
+    assert.equal(reward.amountCents,extra.amountCents)
+    assert.equal(fineNetAmount(attachCleaningRewards([{id:'reward-fine',memberId:'b',amount:12,status:'active'}],[reward])[0]),7)
+    await denied(updateDoc(extraRef,{status:'revoked',revocation:{by:'b',byName:'Bea',reason:'Cambiar historial',at:serverTimestamp()}}))
+    await disputeExtraTask(third,groupId,{id:'c',name:'Carlos'},extraId,'Quedaba grasa')
+    await resolveExtraDispute(admin,groupId,{id:'a',name:'Ana'},`${extraId}_c`,true,'He comprobado que faltaban bandejas')
+    reward={id:extraId,...(await getDoc(extraRef)).data()}
+    assert.equal(fineNetAmount(attachCleaningRewards([{id:'reward-fine',memberId:'b',amount:12,status:'active'}],[reward])[0]),12)
+    await denied(updateDoc(ref(admin,'cleaningRewardReviews',`${extraId}_c`),{'resolution.reason':'Reescribir'}))
+    const serviceApp=initializeApp({projectId,apiKey:'demo-key'},`service-${Date.now()}`)
+    apps.push(serviceApp)
+    const serviceDb=getFirestore(serviceApp)
+    databases.push(serviceDb)
+    connectFirestoreEmulator(serviceDb,'127.0.0.1',8185,{mockUserToken:{sub:'v7xXR2bXCfTvEZyTabvIM4WrgPn1'}})
+    await updateDoc(ref(admin),{cleaningSettings:{mode:'manual',activeDays:[],zones:[],startDate:'2026-11-02'}})
+    await setDoc(ref(admin,'cleaningRewardSettings','main'),{...defaultRewardSettings(),streak:{enabled:true,weeks:1,amountCents:500,startsOn:'2026-11-02',version:'service-test'}})
+    await setDoc(ref(admin,'cleaningTasks','2026-11-03_oven'),{date:'2026-11-03',slotId:'oven',assignedTo:'b',status:'done',doneAt:serverTimestamp()})
+    await syncStreakRewards(serviceDb,groupId,[{id:'b',name:'Bea'}],'2026-11-09',{id:'system',name:'Sistema'},true)
+    assert.equal((await getDoc(ref(admin,'cleaningRewards','streak_service-test_b_2026-11-02_from_2026-11-03'))).data().status,'approved')
   } finally {
     await Promise.all(databases.map(terminate))
     await Promise.all(apps.map(deleteApp))

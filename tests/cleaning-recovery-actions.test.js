@@ -5,7 +5,11 @@ import { DAY_MS, attachApprovedRecoveries } from '../src/utils/cleaningRecovery.
 import { fineNetAmount } from '../src/utils/cleaningFines.js'
 
 const source = `
-  export const doc = (base, ...parts) => parts.length ? ({path: parts.join('/'), id: parts.at(-1)}) : ({path:base.path+'/generated',id:'generated'});
+  export const doc = (base, ...parts) => {
+    if(parts.length) return {path:parts.join('/'),id:parts.at(-1)};
+    const id=base.path.endsWith('/cleaningRewards')?'reward-'+(globalThis.recoveryFixture.sequence=(globalThis.recoveryFixture.sequence||0)+1):'generated';
+    return {path:base.path+'/'+id,id};
+  };
   export const collection = doc;
   export const getDocs = async ref => ({docs: [...globalThis.recoveryFixture.documents.keys()]
     .filter(key => key.startsWith(ref.path + '/') && key.split('/').length === ref.path.split('/').length + 1)
@@ -30,10 +34,59 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
 const { submitCleaningRecovery, reviewCleaningRecovery, approveCleaningRecoveryAsAdmin } = await import('../src/utils/cleaningRecoveryActions.js')
 const { adjustCleaningFine } = await import('../src/utils/cleaningFineAdjustments.js')
 const { disputeCleaningChecks, reportCleaningChecks, resolveCleaningCheckReview } = await import('../src/utils/cleaningCheckDisputes.js')
+const { submitExtraTask, reviewExtraTask, disputeExtraTask, resolveExtraDispute, saveRewardSettings, syncStreakRewards } = await import('../src/utils/cleaningRewardActions.js')
+const { attachCleaningRewards, defaultRewardSettings } = await import('../src/utils/cleaningRewards.js')
 hooks.deregister()
 const now = Date.parse('2026-11-02T12:00:00Z')
 const turnKey = '2026-11-01_a'
 const recoveryPath = `groups/home/cleaningRecoveries/${turnKey}`
+
+test('extras: aprobación, repetición sin exclusividad, límite de deuda y duda aceptada restauran descuento', async t => {
+  const { documents } = fixture(t)
+  documents.get('groups/home').createdBy='b'
+  const settings=defaultRewardSettings()
+  await saveRewardSettings({},'home',{id:'b',name:'Bea'},settings)
+  const actor={id:'a',name:'Ana'}, admin={id:'b',name:'Bea'}
+  await submitExtraTask({},'home',actor,'oven','Horno completo y bandejas hoy')
+  await assert.rejects(submitExtraTask({},'home',actor,'oven','Mismo trabajo'),/pendiente/)
+  await assert.rejects(reviewExtraTask({},'home',actor,'reward-1',true,'Me apruebo'),/Solo el administrador/)
+  await reviewExtraTask({},'home',admin,'reward-1',true,'Comprobado')
+  await assert.rejects(reviewExtraTask({},'home',admin,'reward-1',true,'Duplicar'),/ya no está/)
+  await submitExtraTask({},'home',actor,'oven','Otra limpieza nueva')
+  await reviewExtraTask({},'home',admin,'reward-2',true,'Comprobada la nueva realización')
+  await submitExtraTask({},'home',actor,'dishwasher','Lavavajillas limpio')
+  await reviewExtraTask({},'home',admin,'reward-3',true,'Comprobado')
+  assert.equal(documents.get('groups/home/cleaningRewards/reward-3').appliedCents,200)
+  const rewards=()=>[...documents].filter(([key])=>key.startsWith('groups/home/cleaningRewards/')).map(([key,data])=>({...data,id:key.split('/').at(-1)}))
+  const net=()=>fineNetAmount(attachCleaningRewards([{...documents.get('groups/home/fines/fine'),id:'fine'}],rewards())[0])
+  assert.equal(net(),0)
+  await assert.rejects(submitExtraTask({},'home',actor,'fridge','Sin deuda'),/No tienes multas/)
+  await disputeExtraTask({},'home',actor,'reward-1','Quedaban restos en la bandeja')
+  assert.equal(net(),0) // pending doubt does not remove a discount
+  await resolveExtraDispute({},'home',admin,'reward-1_a',true,'He comprobado que no se hizo completo')
+  assert.equal(net(),5)
+  await adjustCleaningFine({},'home','fine',admin,'1','Ajuste adicional')
+  assert.equal(net(),1)
+  assert.equal(documents.get('groups/home/fines/fine').amount,12)
+})
+
+test('rachas se registran una sola vez, no gastan deuda futura y se invalidan al corregir la tarea', async t => {
+  const { documents }=fixture(t)
+  documents.get('groups/home').createdBy='b'
+  documents.get('groups/home').cleaningSettings={mode:'manual',activeDays:[],zones:[],startDate:'2026-11-02'}
+  documents.set('groups/home/cleaningRewardSettings/main',{...defaultRewardSettings(),streak:{enabled:true,weeks:1,amountCents:500,startsOn:'2026-11-02',version:'test'}})
+  documents.set('groups/home/cleaningTasks/2026-11-03_oven',{date:'2026-11-03',slotId:'oven',assignedTo:'a',status:'done',doneAt:new Date(now)})
+  const sync=()=>syncStreakRewards({},'home',[{id:'a',name:'Ana'}],'2026-11-09',{id:'b',name:'Bea'})
+  await sync();await sync()
+  const rewards=[...documents].filter(([key])=>key.startsWith('groups/home/cleaningRewards/')).map(([key,item])=>({...item,id:key.split('/').at(-1)}))
+  assert.equal(rewards.length,1)
+  assert.equal(rewards[0].appliedCents,500)
+  const tasks=[...documents].filter(([key])=>key.startsWith('groups/home/cleaningTasks/')).map(([,item])=>item)
+  const fine={...documents.get('groups/home/fines/fine'),id:'fine'}
+  assert.equal(fineNetAmount(attachCleaningRewards([fine],rewards,tasks)[0]),7)
+  tasks.find(task=>task.date==='2026-11-03').status='missed'
+  assert.equal(fineNetAmount(attachCleaningRewards([fine],rewards,tasks)[0]),12)
+})
 
 const reviewActor = { id: 'b', name: 'Bea' }
 const reviewAdmin = { id: 'a', name: 'Ana' }

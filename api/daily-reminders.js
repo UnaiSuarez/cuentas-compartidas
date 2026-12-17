@@ -61,6 +61,8 @@ import { defaultRecurringTransactions, recurringTxKeyOf } from '../src/utils/rec
 import { calculateBalances } from '../src/utils/calculateSettlement.js'
 import { cleaningFineSnapshot, checklistItemsForSlot } from '../src/utils/cleaningPenalty.js'
 import { attachApprovedRecoveries } from '../src/utils/cleaningRecovery.js'
+import { attachCleaningRewards } from '../src/utils/cleaningRewards.js'
+import { syncStreakRewards } from '../src/utils/cleaningRewardActions.js'
 
 const firebaseConfig = {
   apiKey:            process.env.VITE_FIREBASE_API_KEY,
@@ -412,7 +414,10 @@ export default async function handler(req, res) {
       const allTransactions = txSnap.docs.map(d => d.data())
       const recoveriesSnap = await getDocs(collection(db, 'groups', groupId, 'cleaningRecoveries'))
       const recoveries = recoveriesSnap.docs.map(d => ({ id: d.id, ...d.data() }))
-      const balances = calculateBalances(allTransactions, members, activeUniqueFines(attachApprovedRecoveries(fines, recoveries)))
+      await syncStreakRewards(db, groupId, members, todayKey, { id: 'system', name: 'Sistema' }, true)
+      const rewardSnap = await getDocs(collection(db, 'groups', groupId, 'cleaningRewards'))
+      const tasksForRewards = await loadTasks(db, groupId)
+      const balances = calculateBalances(allTransactions, members, activeUniqueFines(attachCleaningRewards(attachApprovedRecoveries(fines, recoveries), rewardSnap.docs.map(d => ({ id: d.id, ...d.data() })), Object.values(tasksForRewards))))
 
       // ── Resumen por persona (limpieza + saldo, un único aviso) ──
       for (const member of members) {

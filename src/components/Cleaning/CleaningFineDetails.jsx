@@ -12,6 +12,10 @@ export default function CleaningFineDetails({ fine }) {
       <p className="break-words">Checks sin completar: {fine.pendingChecks.map(item => item.label).join(', ')}.</p>
       <p>Precio inicial al registrar esta multa: {formatCurrency(fine.baseAmount)} por check. Cambiar los ajustes no modifica este cobro.</p>
       </>}
+      {fine.rewardEntries?.length > 0 && <div className="border-t border-slate-700 pt-2 space-y-2">
+        <p>Original: {formatCurrency(fine.amount)} · pendiente: {formatCurrency(fineNetAmount(fine))}</p>
+        {fine.rewardEntries.map(entry => <p key={entry.id}>{entry.label}: {entry.active ? 'descuento' : 'descuento retirado'} {formatCurrency(entry.amountCents / 100)}{entry.resolution?.reason ? ` · ${entry.resolution.reason}` : ''}</p>)}
+      </div>}
       {fine.approvedRecovery && (
         <div className="border-t border-slate-700 pt-2 text-emerald-300">
           <p>Multa original: {formatCurrency(fine.amount)}</p>

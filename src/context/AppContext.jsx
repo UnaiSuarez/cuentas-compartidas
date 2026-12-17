@@ -12,6 +12,7 @@ import { auth, db } from '../config/firebase'
 import { defaultCleaningSettings, isActiveDay, todayStr } from '../utils/calculateCleaningRotation'
 import { defaultRecurringTransactions } from '../utils/recurringTransactions'
 import { attachApprovedRecoveries } from '../utils/cleaningRecovery'
+import { attachCleaningRewards, defaultRewardSettings } from '../utils/cleaningRewards'
 
 const AppContext = createContext(null)
 
@@ -40,7 +41,19 @@ export function AppProvider({ children }) {
   const [cleaningSettings, setCleaningSettings] = useState(defaultCleaningSettings())
   const [storedFines,      setFines]            = useState([])
   const [cleaningRecoveries, setCleaningRecoveries] = useState([])
-  const fines = useMemo(() => attachApprovedRecoveries(storedFines, cleaningRecoveries), [storedFines, cleaningRecoveries])
+  const [cleaningRewards, setCleaningRewards] = useState([])
+  const [cleaningRewardReviews, setCleaningRewardReviews] = useState([])
+  const [cleaningRewardSettings, setCleaningRewardSettings] = useState(defaultRewardSettings())
+  const fines = useMemo(() => attachCleaningRewards(attachApprovedRecoveries(storedFines, cleaningRecoveries), cleaningRewards, cleaningTasks), [storedFines, cleaningRecoveries, cleaningRewards, cleaningTasks])
+  useEffect(() => {
+    if (!groupId) return
+    const unsubscribe = [
+      onSnapshot(collection(db, 'groups', groupId, 'cleaningRewards'), snap => setCleaningRewards(snap.docs.map(item => ({ id: item.id, ...item.data() })))),
+      onSnapshot(collection(db, 'groups', groupId, 'cleaningRewardReviews'), snap => setCleaningRewardReviews(snap.docs.map(item => ({ id: item.id, ...item.data() })))),
+      onSnapshot(doc(db, 'groups', groupId, 'cleaningRewardSettings', 'main'), snap => setCleaningRewardSettings({ ...(snap.data() || defaultRewardSettings()), configured: snap.exists() })),
+    ]
+    return () => unsubscribe.forEach(stop => stop())
+  }, [groupId])
   const [recurringTransactions, setRecurringTransactions] = useState(defaultRecurringTransactions())
 
   const [darkMode,  setDarkMode]  = useState(() => localStorage.getItem('theme') !== 'light')
@@ -137,6 +150,7 @@ export function AppProvider({ children }) {
   }
 
   function resetData() {
+    setCleaningRewards([]); setCleaningRewardReviews([]); setCleaningRewardSettings(defaultRewardSettings())
     setUserProfile(null)
     setGroupId(null)
     setUserGroupIds([])
@@ -155,6 +169,7 @@ export function AppProvider({ children }) {
   }
 
   function resetGroupData() {
+    setCleaningRewards([]); setCleaningRewardReviews([]); setCleaningRewardSettings(defaultRewardSettings())
     setGroupInfo(null)
     setGroupMembers([])
     setTransactions([])
@@ -379,7 +394,7 @@ export function AppProvider({ children }) {
     transactions,
     messages,
     categories, groupSettings,
-    cleaningTasks, cleaningActivity, cleaningSettings, fines, cleaningRecoveries,
+    cleaningTasks, cleaningActivity, cleaningSettings, fines, cleaningRecoveries, cleaningRewards, cleaningRewardReviews, cleaningRewardSettings,
     recurringTransactions,
     isAdmin,
     loading, error, setError,

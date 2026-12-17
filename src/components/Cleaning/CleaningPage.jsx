@@ -14,6 +14,7 @@ import CleaningSettingsPanel from './CleaningSettingsPanel'
 import CleaningFinesLog from './CleaningFinesLog'
 import CleaningActivityLog from './CleaningActivityLog'
 import CleaningRecoveryPanel from './CleaningRecoveryPanel'
+import CleaningRewardsPanel from './CleaningRewardsPanel'
 import CleaningCheckReviews from './CleaningCheckReviews'
 import { useCleaningRecovery } from '../../hooks/useCleaningRecovery'
 import { RecurringClaimModal, JustificationModal, HistoricalCleaningModal } from './CleaningActionModals'
@@ -426,6 +427,7 @@ export default function CleaningPage() {
         )}
       </div>
 
+      <CleaningRewardsPanel/>
       <CleaningCheckReviews reviews={checkReviews} members={groupMembers} isAdmin={isAdmin} onResolve={resolveCheckReview} submitting={submitting} error={error}/>
       <CleaningRecoveryPanel fines={fines} recoveries={cleaningRecoveries} members={groupMembers} myUid={userProfile?.id}
         isAdmin={isAdmin} onAdminApprove={recoveryActions.approveAsAdmin}

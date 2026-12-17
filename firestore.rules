@@ -105,6 +105,74 @@ service cloud.firestore {
                    && request.auth.uid == resource.data.createdBy;
 
       // Subcollections: solo miembros del grupo pueden leer y escribir.
+      function rewardMember() {
+        return request.auth != null && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+      }
+      function rewardAdmin() {
+        return rewardMember() && request.auth.uid == get(/databases/$(database)/documents/groups/$(groupId)).data.createdBy;
+      }
+      match /cleaningRewardSettings/{id} {
+        allow read: if rewardMember() || isServiceAccount();
+        allow write: if rewardAdmin() && id == 'main'
+          && request.resource.data.tasks is list && request.resource.data.tasks.size() <= 30
+          && request.resource.data.streak.enabled is bool
+          && request.resource.data.streak.weeks is int && request.resource.data.streak.weeks >= 1 && request.resource.data.streak.weeks <= 52
+          && request.resource.data.streak.amountCents is int && request.resource.data.streak.amountCents > 0;
+      }
+      match /cleaningRewardControl/{id} {
+        allow read: if rewardMember() || isServiceAccount();
+        allow create: if (rewardMember() || isServiceAccount()) && id == 'main'
+          && request.resource.data.keys().hasOnly(['revision']) && request.resource.data.revision == 1;
+        allow update: if (rewardMember() || isServiceAccount()) && id == 'main'
+          && request.resource.data.keys().hasOnly(['revision']) && request.resource.data.revision == resource.data.revision + 1;
+      }
+      match /cleaningRewards/{rewardId} {
+        allow read: if rewardMember() || isServiceAccount();
+        allow create: if rewardMember()
+          && request.resource.data.keys().hasOnly(['kind', 'taskId', 'label', 'description', 'amountCents', 'memberId', 'memberName', 'note', 'requiresReview', 'status', 'allocations', 'appliedCents', 'createdAt', 'completedAt', 'basis', 'taskSnapshot'])
+          && request.resource.data.kind == 'extra' && request.resource.data.memberId == request.auth.uid
+          && request.resource.data.status == 'pending' && request.resource.data.requiresReview == true
+          && request.resource.data.allocations == {} && request.resource.data.appliedCents == 0
+          && request.resource.data.createdAt == request.time && request.resource.data.completedAt == request.time
+          && request.resource.data.note is string && request.resource.data.note.size() > 0 && request.resource.data.note.size() <= 500
+          && request.resource.data.taskSnapshot in get(/databases/$(database)/documents/groups/$(groupId)/cleaningRewardSettings/main).data.tasks
+          && request.resource.data.taskSnapshot.enabled == true
+          && request.resource.data.taskId == request.resource.data.taskSnapshot.id
+          && request.resource.data.amountCents == request.resource.data.taskSnapshot.amountCents
+          && request.resource.data.label == request.resource.data.taskSnapshot.label
+          && request.resource.data.description == request.resource.data.taskSnapshot.description;
+        allow create: if (rewardAdmin() || isServiceAccount()) && request.resource.data.kind == 'streak'
+          && request.resource.data.status == 'approved' && request.resource.data.basis is list
+          && request.resource.data.amountCents is int && request.resource.data.amountCents > 0
+          && request.resource.data.appliedCents is int && request.resource.data.appliedCents >= 0
+          && request.resource.data.appliedCents <= request.resource.data.amountCents;
+        allow update: if rewardAdmin() && (
+          (resource.data.status == 'pending' && request.resource.data.status in ['approved', 'rejected']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'allocations', 'appliedCents', 'resolution'])
+            && request.resource.data.appliedCents is int && request.resource.data.appliedCents >= 0 && request.resource.data.appliedCents <= resource.data.amountCents
+            && request.resource.data.resolution.by == request.auth.uid && request.resource.data.resolution.at == request.time
+            && request.resource.data.resolution.reason is string && request.resource.data.resolution.reason.size() > 0)
+          || (resource.data.status == 'approved' && request.resource.data.status == 'revoked'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'revocation'])
+            && request.resource.data.revocation.by == request.auth.uid && request.resource.data.revocation.at == request.time
+            && request.resource.data.revocation.reason is string && request.resource.data.revocation.reason.size() > 0));
+      }
+      match /cleaningRewardReviews/{id} {
+        allow read: if rewardMember();
+        allow create: if rewardMember()
+          && request.resource.data.keys().hasOnly(['rewardId', 'by', 'byName', 'reason', 'status', 'at'])
+          && request.resource.data.by == request.auth.uid && request.resource.data.status == 'pending'
+          && id == request.resource.data.rewardId + '_' + request.auth.uid
+          && request.resource.data.reason is string && request.resource.data.reason.size() > 0 && request.resource.data.reason.size() <= 500
+          && request.resource.data.at == request.time
+          && get(/databases/$(database)/documents/groups/$(groupId)/cleaningRewards/$(request.resource.data.rewardId)).data.status == 'approved';
+        allow update: if rewardAdmin() && resource.data.status == 'pending'
+          && request.resource.data.status in ['accepted', 'rejected']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'resolution'])
+          && request.resource.data.resolution.by == request.auth.uid && request.resource.data.resolution.at == request.time
+          && request.resource.data.resolution.reason is string && request.resource.data.resolution.reason.size() > 0;
+      }
+
       match /transactions/{txId} {
         // Lectura: el cron necesita el historial completo para calcular
         // saldos (mismo motor que el cliente, calculateBalances()) y para
