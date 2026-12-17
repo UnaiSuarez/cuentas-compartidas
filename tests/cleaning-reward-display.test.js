@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mergeRewardActivity } from '../src/utils/cleaningRewardDisplay.js'
+import { mergeRewardActivity, rewardList } from '../src/utils/cleaningRewardDisplay.js'
 import { streakProgress } from '../src/utils/cleaningRewards.js'
+
+test('las listas separan pendientes, activos, historial y papelera sin contar dudas de eliminadas', () => {
+  const reward={id:'r',status:'approved'}
+  const review={rewardId:'r',status:'pending'}
+  assert.equal(rewardList(reward,[],true),'active')
+  assert.equal(rewardList(reward,[review],true),'pending')
+  assert.equal(rewardList({...reward,status:'revoked'},[],false),'history')
+  assert.equal(rewardList({...reward,adminCorrection:{hidden:true}},[review],false),'trash')
+  assert.equal(rewardList({...reward,status:'pending'},[],false),'pending')
+})
 
 test('actividad histórica con fechas, persona y retirada; no duplica operaciones que ya tienen evento real', () => {
   const at=new Date('2026-12-17T10:00:00Z')

@@ -157,7 +157,8 @@ export function correctCleaningReward(db, groupId, actor, id, patch, reason) {
       status: previous.status, appliedCents: previous.appliedCents || 0, allocations: previous.allocations || {} } : null
     const available = attachCleaningRewards(fines, rewards.filter(item => item.id !== id), tasks)
     const allocation = patch.status === 'approved' ? allocateReward(available, patch.memberId, patch.amountCents) : { allocations: {}, appliedCents: 0 }
-    const correction = { by: actor.id, byName: actor.name, reason: explanation, at: new Date(), forceValid: patch.forceValid === true }
+    if (patch.hidden === true && patch.status !== 'revoked') throw new Error('Eliminar una realización debe cancelar su descuento.')
+    const correction = { by: actor.id, byName: actor.name, reason: explanation, at: new Date(), forceValid: patch.forceValid === true, hidden: patch.hidden === true }
     const after = { memberId: patch.memberId, memberName: patch.memberName || patch.memberId, label: patch.label.trim(),
       description: patch.description || '', note: patch.note || '', amountCents: patch.amountCents, status: patch.status,
       completedAt: new Date(`${patch.date}T12:00:00Z`), ...allocation }
@@ -166,7 +167,7 @@ export function correctCleaningReward(db, groupId, actor, id, patch, reason) {
       originalRecord: previous?.originalRecord || (previous ? Object.fromEntries(Object.entries(previous).filter(([key]) => key !== 'id')) : { ...after }), updatedAt: serverTimestamp() }
     if (previous) tx.update(ref('cleaningRewards', rewardId), update)
     else tx.set(ref('cleaningRewards', rewardId), { ...update, kind: 'manual', createdAt: serverTimestamp(), basis: [] })
-    const stateLabel = { pending: 'pendiente', approved: 'aprobada', rejected: 'rechazada', revoked: 'retirada' }[after.status]
+    const stateLabel = patch.hidden === true ? 'eliminada (en papelera)' : { pending: 'pendiente', approved: 'aprobada', rejected: 'rechazada', revoked: 'retirada' }[after.status]
     rewardActivity(tx, ref, actor, 'reward_corrected', { id: rewardId, ...after }, `${explanation} · estado: ${stateLabel} · descuento: ${(after.appliedCents / 100).toFixed(2)} €`)
     return rewardId
   })

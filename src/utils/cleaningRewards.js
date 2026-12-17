@@ -15,7 +15,7 @@ export function defaultRewardSettings() {
 }
 export const rewardTime = value => value?.toMillis?.() ?? value?.getTime?.() ?? (value?.seconds ? value.seconds * 1000 : 0)
 export function rewardIsValid(reward, tasks, fines = []) {
-  if (reward.status !== 'approved') return false
+  if (reward.status !== 'approved' || reward.adminCorrection?.hidden) return false
   if (reward.adminCorrection?.forceValid === true) return true
   if (reward.kind !== 'streak') return true
   const byKey = new Map(tasks.map(task => [taskKeyOf(task.date, task.slotId), task]))

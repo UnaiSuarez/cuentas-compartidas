@@ -7,6 +7,12 @@ export function rewardInputDate(value) {
   return date.toISOString().slice(0, 10)
 }
 
+export function rewardList(reward, reviews = [], valid = false) {
+  if (reward.adminCorrection?.hidden) return 'trash'
+  if (reward.status === 'pending' || reviews.some(review => review.rewardId === reward.id && review.status === 'pending')) return 'pending'
+  return valid ? 'active' : 'history'
+}
+
 /** Old receipts remain visible in activity without modifying existing data. */
 export function mergeRewardActivity(stored = [], rewards = [], reviews = []) {
   const result = [...stored]

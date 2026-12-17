@@ -41,6 +41,35 @@ const now = Date.parse('2026-11-02T12:00:00Z')
 const turnKey = '2026-11-01_a'
 const recoveryPath = `groups/home/cleaningRecoveries/${turnKey}`
 
+test('eliminar cancela el descuento, permite repetir la tarea y recuperar el registro sin crédito automático', async t => {
+  const {documents}=fixture(t)
+  documents.get('groups/home').createdBy='b'
+  const admin={id:'b',name:'Bea'}, actor={id:'a',name:'Ana'}
+  await saveRewardSettings({},'home',admin,defaultRewardSettings())
+  const id=await submitExtraTask({},'home',actor,'oven','Horno completado')
+  await reviewExtraTask({},'home',admin,id,true,'Comprobado')
+  const path=`groups/home/cleaningRewards/${id}`
+  const patch={memberId:'a',memberName:'Ana',label:'Limpiar el horno',amountCents:500,date:'2026-11-02',status:'revoked',hidden:true}
+  await assert.rejects(correctCleaningReward({},'home',admin,id,{...patch,status:'approved'},'Eliminar'),/cancelar/)
+  await assert.rejects(correctCleaningReward({},'home',actor,id,patch,'Eliminar'),/Solo el administrador/)
+  await correctCleaningReward({},'home',admin,id,patch,'Registro de prueba eliminado')
+  let saved={id,...documents.get(path)}
+  const fine={...documents.get('groups/home/fines/fine'),id:'fine'}
+  assert.equal(saved.adminCorrection.hidden,true)
+  assert.equal(saved.appliedCents,0)
+  assert.equal(fineNetAmount(attachCleaningRewards([fine],[saved])[0]),12)
+  assert.equal(saved.originalRecord.amountCents,500)
+  await submitExtraTask({},'home',actor,'oven','Nuevo trabajo distinto')
+  await correctCleaningReward({},'home',admin,id,{...patch,hidden:false},'Recuperar registro')
+  saved={id,...documents.get(path)}
+  assert.equal(saved.adminCorrection.hidden,false)
+  assert.equal(saved.status,'revoked')
+  assert.equal(saved.adminHistory.length,2)
+  assert.equal(fineNetAmount(attachCleaningRewards([fine],[saved])[0]),12)
+  await correctCleaningReward({},'home',admin,id,{...patch,hidden:false,status:'approved'},'Restablecer descuento')
+  assert.equal(fineNetAmount(attachCleaningRewards([fine],[{id,...documents.get(path)}])[0]),7)
+})
+
 test('admin siempre puede corregir y restablecer tras una duda, con original e historial conservados', async t => {
   const {documents}=fixture(t)
   documents.get('groups/home').createdBy='b'
