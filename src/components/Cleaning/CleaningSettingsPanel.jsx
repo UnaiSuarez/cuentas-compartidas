@@ -6,6 +6,7 @@ import { checklistForZone } from '../../utils/cleaningChecklists'
 import { checkPenaltyConfig, checkUnitAmount } from '../../utils/cleaningPenalty'
 import { formatCurrency } from '../../utils/formatters'
 import { isRecoveryMinimum, recoverySettings, validateRecoverySettings } from '../../utils/cleaningRecovery'
+import CleaningRewardSettings from './CleaningRewardSettings'
 
 const WEEKDAYS = [
   { iso: 1, label: 'L' }, { iso: 2, label: 'M' }, { iso: 3, label: 'X' },
@@ -398,6 +399,7 @@ export default function CleaningSettingsPanel({ settings, members, onSave, onClo
         </div>
       </div>
 
+      <CleaningRewardSettings/>
       {saveError && <p role="alert" className="text-sm text-red-300">{saveError}</p>}
       <div className="flex gap-2 pt-1">
         <button onClick={handleSave} disabled={saving}

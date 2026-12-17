@@ -34,12 +34,53 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
 const { submitCleaningRecovery, reviewCleaningRecovery, approveCleaningRecoveryAsAdmin } = await import('../src/utils/cleaningRecoveryActions.js')
 const { adjustCleaningFine } = await import('../src/utils/cleaningFineAdjustments.js')
 const { disputeCleaningChecks, reportCleaningChecks, resolveCleaningCheckReview } = await import('../src/utils/cleaningCheckDisputes.js')
-const { submitExtraTask, reviewExtraTask, disputeExtraTask, resolveExtraDispute, saveRewardSettings, syncStreakRewards } = await import('../src/utils/cleaningRewardActions.js')
+const { submitExtraTask, reviewExtraTask, disputeExtraTask, resolveExtraDispute, saveRewardSettings, syncStreakRewards, correctCleaningReward } = await import('../src/utils/cleaningRewardActions.js')
 const { attachCleaningRewards, defaultRewardSettings } = await import('../src/utils/cleaningRewards.js')
 hooks.deregister()
 const now = Date.parse('2026-11-02T12:00:00Z')
 const turnKey = '2026-11-01_a'
 const recoveryPath = `groups/home/cleaningRecoveries/${turnKey}`
+
+test('admin siempre puede corregir y restablecer tras una duda, con original e historial conservados', async t => {
+  const {documents}=fixture(t)
+  documents.get('groups/home').createdBy='b'
+  const actor={id:'a',name:'Ana'},admin={id:'b',name:'Bea'}
+  await saveRewardSettings({},'home',admin,defaultRewardSettings())
+  const id=await submitExtraTask({},'home',actor,'oven','Horno completo')
+  await reviewExtraTask({},'home',admin,id,true,'Comprobado')
+  await disputeExtraTask({},'home',actor,id,'Quedaban restos')
+  await resolveExtraDispute({},'home',admin,`${id}_a`,true,'Aceptada la duda')
+  await resolveExtraDispute({},'home',admin,`${id}_a`,false,'Corrijo mi decisión anterior')
+  assert.equal(documents.get(`groups/home/cleaningRewardReviews/${id}_a`).reviewHistory.length,2)
+  const patch={memberId:'a',memberName:'Ana',label:'Horno corregido',description:'Descripción corregida',note:'Comentario corregido',amountCents:300,status:'approved',date:'2026-11-02'}
+  await assert.rejects(correctCleaningReward({},'home',actor,id,patch,'Intento'),/Solo el administrador/)
+  await assert.rejects(correctCleaningReward({},'home',admin,id,{...patch,date:'2026-02-31'},'Error fecha'),/fecha válida/)
+  await correctCleaningReward({},'home',admin,id,patch,'Restablecer tras comprobarlo de nuevo')
+  const path=`groups/home/cleaningRewards/${id}`
+  assert.equal(documents.get(path).originalRecord.status,'revoked')
+  assert.equal(documents.get(path).originalRecord.amountCents,500)
+  for (const status of ['pending','rejected','approved','revoked','approved']) {
+    await correctCleaningReward({},'home',admin,id,{...patch,status},`Cambio a ${status}`)
+  }
+  const reward={id,...documents.get(path)}
+  assert.equal(reward.adminHistory.length,6)
+  assert.equal(reward.originalRecord.amountCents,500)
+  assert.equal(fineNetAmount(attachCleaningRewards([{...documents.get('groups/home/fines/fine'),id:'fine'}],[reward])[0]),9)
+  assert.equal(documents.get('groups/home/cleaningActivity/generated').type,'reward_corrected')
+})
+
+test('alta manual y edición mantienen el límite de deuda y no reutilizan sobrantes al retirar otra compensación', async t => {
+  const {documents}=fixture(t)
+  documents.get('groups/home').createdBy='b'
+  const admin={id:'b',name:'Bea'}
+  const patch={memberId:'a',memberName:'Ana',label:'Compensación manual',description:'Trabajo comprobado',note:'',amountCents:500,status:'approved',date:'2026-11-02'}
+  const first=await correctCleaningReward({},'home',admin,null,patch,'Alta manual')
+  const second=await correctCleaningReward({},'home',admin,null,{...patch,amountCents:1000},'Segundo trabajo')
+  assert.equal(documents.get(`groups/home/cleaningRewards/${second}`).appliedCents,700)
+  await correctCleaningReward({},'home',admin,first,{...patch,status:'revoked'},'Retirar primer trabajo')
+  const rewards=[first,second].map(id=>({id,...documents.get(`groups/home/cleaningRewards/${id}`)}))
+  assert.equal(fineNetAmount(attachCleaningRewards([{...documents.get('groups/home/fines/fine'),id:'fine'}],rewards)[0]),5)
+})
 
 test('extras: aprobación, repetición sin exclusividad, límite de deuda y duda aceptada restauran descuento', async t => {
   const { documents } = fixture(t)

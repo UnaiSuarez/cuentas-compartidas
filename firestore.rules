@@ -127,7 +127,38 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['revision']) && request.resource.data.revision == resource.data.revision + 1;
       }
       match /cleaningRewards/{rewardId} {
+        function validCorrection() {
+          let next = request.resource.data;
+          let history = resource.data.get('adminHistory', []);
+          let entry = next.adminHistory[history.size()];
+          return rewardAdmin()
+            && next.diff(resource.data).affectedKeys().hasOnly(['memberId','memberName','label','description','note','amountCents','status','completedAt','allocations','appliedCents','adminCorrection','adminHistory','originalRecord','updatedAt'])
+            && next.status in ['pending','approved','rejected','revoked']
+            && next.memberId in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds
+            && next.amountCents is int && next.amountCents >= 0
+            && next.appliedCents is int && next.appliedCents >= 0 && next.appliedCents <= next.amountCents
+            && next.completedAt is timestamp && next.updatedAt == request.time
+            && next.adminHistory == history.concat([entry])
+            && entry.by == request.auth.uid && entry.reason is string && entry.reason.size() > 0 && entry.reason.size() <= 500
+            && next.adminCorrection.by == request.auth.uid && next.adminCorrection.reason == entry.reason
+            && next.originalRecord == resource.data.get('originalRecord', resource.data);
+        }
         allow read: if rewardMember() || isServiceAccount();
+        allow update: if validCorrection();
+        allow update: if isServiceAccount() && resource.data.kind == 'streak' && resource.data.status == 'approved'
+          && request.resource.data.status == 'revoked'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','revocation'])
+          && request.resource.data.revocation.by == 'system' && request.resource.data.revocation.byName == 'Sistema'
+          && request.resource.data.revocation.at == request.time && request.resource.data.revocation.reason is string;
+        allow create: if rewardAdmin() && request.resource.data.kind == 'manual'
+          && request.resource.data.memberId in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds
+          && request.resource.data.status in ['pending','approved','rejected','revoked']
+          && request.resource.data.adminHistory.size() == 1
+          && request.resource.data.adminCorrection.by == request.auth.uid
+          && request.resource.data.adminCorrection.reason is string && request.resource.data.adminCorrection.reason.size() > 0
+          && request.resource.data.amountCents is int && request.resource.data.amountCents >= 0
+          && request.resource.data.appliedCents is int && request.resource.data.appliedCents >= 0 && request.resource.data.appliedCents <= request.resource.data.amountCents
+          && request.resource.data.createdAt == request.time;
         allow create: if rewardMember()
           && request.resource.data.keys().hasOnly(['kind', 'taskId', 'label', 'description', 'amountCents', 'memberId', 'memberName', 'note', 'requiresReview', 'status', 'allocations', 'appliedCents', 'createdAt', 'completedAt', 'basis', 'taskSnapshot'])
           && request.resource.data.kind == 'extra' && request.resource.data.memberId == request.auth.uid
@@ -171,6 +202,13 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'resolution'])
           && request.resource.data.resolution.by == request.auth.uid && request.resource.data.resolution.at == request.time
           && request.resource.data.resolution.reason is string && request.resource.data.resolution.reason.size() > 0;
+        allow update: if rewardAdmin()
+          && request.resource.data.status in ['accepted','rejected']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','resolution','reviewHistory'])
+          && request.resource.data.resolution.by == request.auth.uid && request.resource.data.resolution.at == request.time
+          && request.resource.data.resolution.reason is string && request.resource.data.resolution.reason.size() > 0
+          && request.resource.data.reviewHistory.size() == resource.data.get('reviewHistory', []).size() + 1
+          && request.resource.data.reviewHistory == resource.data.get('reviewHistory', []).concat([request.resource.data.reviewHistory[resource.data.get('reviewHistory', []).size()]]);
       }
 
       match /transactions/{txId} {
@@ -325,6 +363,10 @@ service cloud.firestore {
       }
 
       match /cleaningActivity/{eventId} {
+        allow create: if isServiceAccount() && request.resource.data.type in ['reward_streak','reward_streak_invalidated']
+          && request.resource.data.actorId == 'system' && request.resource.data.actorName == 'Sistema'
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.keys().hasOnly(['type','taskKey','date','zoneLabel','assignedTo','actorId','actorName','reason','subjectName','createdAt']);
         allow read, write: if request.auth != null
           && request.auth.uid in
              get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;

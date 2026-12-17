@@ -16,6 +16,7 @@ export function defaultRewardSettings() {
 export const rewardTime = value => value?.toMillis?.() ?? value?.getTime?.() ?? (value?.seconds ? value.seconds * 1000 : 0)
 export function rewardIsValid(reward, tasks, fines = []) {
   if (reward.status !== 'approved') return false
+  if (reward.adminCorrection?.forceValid === true) return true
   if (reward.kind !== 'streak') return true
   const byKey = new Map(tasks.map(task => [taskKeyOf(task.date, task.slotId), task]))
   const weeks = new Set((reward.basis || []).map(item => weekOf(item.taskKey.slice(0, 10))))
@@ -32,7 +33,7 @@ export function attachCleaningRewards(fines, rewards = [], tasks = []) {
   return fines.map(fine => {
     const entries = rewards.filter(reward => reward.allocations?.[fine.id] > 0).map(reward => ({
       id: reward.id, label: reward.label, amountCents: reward.allocations[fine.id],
-      active: rewardIsValid(reward, tasks, fines), kind: reward.kind, resolution: reward.resolution,
+      active: rewardIsValid(reward, tasks, fines), kind: reward.kind, resolution: reward.adminCorrection || reward.revocation || reward.resolution,
     }))
     return { ...fine, rewardEntries: entries, rewardDiscountCents: entries.filter(entry => entry.active).reduce((sum, entry) => sum + entry.amountCents, 0) }
   })
@@ -57,15 +58,15 @@ const weekOf = date => {
 }
 
 /** Only closed assigned weeks count; empty weeks are neutral. */
-export function streakCandidates(settings, cleaningSettings, members, tasks, today, fines = []) {
+function evaluateStreaks(settings, cleaningSettings, members, tasks, today, fines = []) {
   const policy = settings.streak
-  if (!policy?.enabled || !policy.startsOn || policy.startsOn > today) return []
+  if (!policy?.enabled || !policy.startsOn || policy.startsOn > today) return { candidates: [], progress: members.map(member => ({ memberId: member.id, completed: 0 })) }
   const start = new Date(`${policy.startsOn}T00:00:00`)
   const end = new Date(`${today}T00:00:00`)
   const count = Math.ceil((end - start) / 86400000)
   const byKey = Object.fromEntries(tasks.map(task => [taskKeyOf(task.date, task.slotId), task]))
   const days = buildCalendarDays(cleaningSettings, members, byKey, end, count, 0)
-  const results = []
+  const results = [], progress = []
   for (const member of members) {
     const weeks = new Map()
     for (const day of days) {
@@ -86,6 +87,10 @@ export function streakCandidates(settings, cleaningSettings, members, tasks, tod
         label: `Racha de ${policy.weeks} semanas completas`, amountCents: policy.amountCents, basis: [...basis], week,
       })
     }
+    progress.push({ memberId: member.id, completed, remaining: policy.weeks - completed % policy.weeks })
   }
-  return results
+  return { candidates: results, progress }
 }
+
+export const streakCandidates = (...args) => evaluateStreaks(...args).candidates
+export const streakProgress = (...args) => evaluateStreaks(...args).progress

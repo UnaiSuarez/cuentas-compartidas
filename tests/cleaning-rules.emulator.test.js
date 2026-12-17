@@ -7,7 +7,7 @@ import { submitCleaningRecovery, reviewCleaningRecovery, approveCleaningRecovery
 import { attachApprovedRecoveries } from '../src/utils/cleaningRecovery.js'
 import { fineNetAmount } from '../src/utils/cleaningFines.js'
 import { disputeCleaningChecks, reportCleaningChecks, resolveCleaningCheckReview } from '../src/utils/cleaningCheckDisputes.js'
-import { saveRewardSettings, submitExtraTask, reviewExtraTask, disputeExtraTask, resolveExtraDispute, syncStreakRewards } from '../src/utils/cleaningRewardActions.js'
+import { saveRewardSettings, submitExtraTask, reviewExtraTask, disputeExtraTask, resolveExtraDispute, syncStreakRewards, correctCleaningReward } from '../src/utils/cleaningRewardActions.js'
 import { defaultRewardSettings, attachCleaningRewards } from '../src/utils/cleaningRewards.js'
 
 // Opt-in: use only the disposable local demo emulator, never production.
@@ -149,6 +149,25 @@ test('reglas reales: ajustes solo admin, historial inmutable, aprobación opcion
     await setDoc(ref(admin,'cleaningTasks','2026-11-03_oven'),{date:'2026-11-03',slotId:'oven',assignedTo:'b',status:'done',doneAt:serverTimestamp()})
     await syncStreakRewards(serviceDb,groupId,[{id:'b',name:'Bea'}],'2026-11-09',{id:'system',name:'Sistema'},true)
     assert.equal((await getDoc(ref(admin,'cleaningRewards','streak_service-test_b_2026-11-02_from_2026-11-03'))).data().status,'approved')
+    const correction={memberId:'b',memberName:'Bea',label:'Horno corregido',description:'Revisión posterior',note:'Trabajo realizado',amountCents:300,status:'approved',date:'2026-11-03'}
+    await assert.rejects(correctCleaningReward(member,groupId,{id:'b',name:'Bea'},extraId,correction,'Autocorrección'),/Solo el administrador/)
+    await correctCleaningReward(admin,groupId,{id:'a',name:'Ana'},extraId,correction,'Restablecer tras una duda resuelta')
+    let edited=(await getDoc(extraRef)).data()
+    assert.equal(edited.adminHistory.length,1)
+    assert.equal(edited.originalRecord.status,'revoked')
+    await denied(updateDoc(extraRef,{adminHistory:[]}))
+    await denied(updateDoc(ref(admin,'cleaningRewards',extraId),{'originalRecord.amountCents':1}))
+    await correctCleaningReward(admin,groupId,{id:'a',name:'Ana'},extraId,{...correction,status:'revoked'},'Retirar de nuevo')
+    await correctCleaningReward(admin,groupId,{id:'a',name:'Ana'},extraId,{...correction,amountCents:200},'Volver a aprobar con importe corregido')
+    edited=(await getDoc(extraRef)).data()
+    assert.equal(edited.adminHistory.length,3)
+    await resolveExtraDispute(admin,groupId,{id:'a',name:'Ana'},`${extraId}_c`,false,'Cambiar resolución anterior conservando historial')
+    assert.equal((await getDoc(ref(admin,'cleaningRewardReviews',`${extraId}_c`))).data().reviewHistory.length,2)
+    const manualId=await correctCleaningReward(admin,groupId,{id:'a',name:'Ana'},null,correction,'Compensación añadida por el administrador')
+    assert.equal((await getDoc(ref(admin,'cleaningRewards',manualId))).data().kind,'manual')
+    await updateDoc(ref(admin,'cleaningTasks','2026-11-03_oven'),{status:'missed'})
+    await syncStreakRewards(serviceDb,groupId,[{id:'b',name:'Bea'}],'2026-11-09',{id:'system',name:'Sistema'},true)
+    assert.equal((await getDoc(ref(admin,'cleaningRewards','streak_service-test_b_2026-11-02_from_2026-11-03'))).data().status,'revoked')
   } finally {
     await Promise.all(databases.map(terminate))
     await Promise.all(apps.map(deleteApp))

@@ -3,8 +3,19 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { ClipboardList, ChevronDown, ChevronUp, Check, Flag, FileText, ThumbsUp, UserPlus, UserMinus, Undo2, X, CalendarPlus } from 'lucide-react'
 import { format } from 'date-fns'
 import { es } from 'date-fns/locale'
+import { mergeRewardActivity } from '../../utils/cleaningRewardDisplay'
 
 const EVENT = {
+  reward_settings: { label: 'actualizó los ajustes de compensaciones', Icon: ClipboardList, color: 'text-blue-300' },
+  reward_submitted: { label: 'presentó una tarea extra', Icon: FileText, color: 'text-amber-300' },
+  reward_approved: { label: 'aprobó una compensación', Icon: Check, color: 'text-emerald-300' },
+  reward_rejected: { label: 'rechazó una compensación', Icon: X, color: 'text-red-300' },
+  reward_disputed: { label: 'puso en duda una tarea extra', Icon: Flag, color: 'text-amber-300' },
+  reward_review_resolved: { label: 'resolvió una duda de compensación', Icon: Check, color: 'text-blue-300' },
+  reward_corrected: { label: 'corrigió una compensación como admin', Icon: Undo2, color: 'text-blue-300' },
+  reward_streak: { label: 'registró una bonificación por racha', Icon: Check, color: 'text-emerald-300' },
+  reward_streak_invalidated: { label: 'retiró una bonificación al invalidarse la racha', Icon: Undo2, color: 'text-amber-300' },
+  reward_withdrawn: { label: 'retiró un descuento de compensación', Icon: Undo2, color: 'text-amber-300' },
   check_review_submitted: { label: 'planteó una duda sobre checks', Icon: Flag, color: 'text-amber-300' },
   check_review_accepted: { label: 'aceptó una duda sobre checks', Icon: Check, color: 'text-amber-300' },
   check_review_rejected: { label: 'descartó una duda sobre checks', Icon: X, color: 'text-slate-300' },
@@ -34,8 +45,9 @@ const EVENT = {
   justification_expired: { label: 'cerró un justificante sin aprobar', Icon: X, color: 'text-red-400' },
 }
 
-export default function CleaningActivityLog({ activity, members }) {
+export default function CleaningActivityLog({ activity: storedActivity, members, rewards = [], reviews = [] }) {
   const [open, setOpen] = useState(false)
+  const activity = mergeRewardActivity(storedActivity, rewards, reviews)
   if (!activity.length) return null
 
   const memberName = uid => members.find(member => member.id === uid)?.name || 'Alguien'
@@ -59,7 +71,7 @@ export default function CleaningActivityLog({ activity, members }) {
             <div className="mt-4 max-h-96 space-y-1.5 overflow-y-auto border-t border-slate-800 pt-4">
               {activity.map(event => {
                 const item = EVENT[event.type] || { label: 'actualizó la tarea', Icon: ClipboardList, color: 'text-slate-400' }
-                const eventDate = event.createdAt?.toDate?.()
+                const eventDate = event.createdAt?.toDate?.() || (event.createdAt instanceof Date ? event.createdAt : null)
                 const day = event.date ? format(new Date(`${event.date}T00:00:00`), 'd MMM', { locale: es }) : ''
                 const timestamp = eventDate ? format(eventDate, 'd MMM, HH:mm', { locale: es }) : day
                 return (
@@ -73,6 +85,7 @@ export default function CleaningActivityLog({ activity, members }) {
                         <p className="truncate text-xs text-slate-500">{event.zoneLabel} ({day}) · {timestamp}</p>
                         {event.type === 'reassigned' && <p className="text-xs text-slate-500">{memberName(event.previousAssignedTo)} → {memberName(event.assignedTo)}</p>}
                         {event.reason && <p className="mt-1 text-xs text-amber-200/80">“{event.reason}”</p>}
+                        {event.type?.startsWith('reward_') && <p className="text-xs text-slate-300">Persona: {event.subjectName || memberName(event.assignedTo)}</p>}
                         {event.checkLabels?.length > 0 && <p className="mt-1 text-xs text-slate-300">Checks: {event.checkLabels.join(', ')}</p>}
                       </div>
                     </div>

@@ -246,7 +246,7 @@ export function SlotCard({ slot, selectedDate, members, isAdmin, myUid, mode, on
 
 export default function CleaningPage() {
   const recoveryActions = useCleaningRecovery()
-  const { userProfile, groupMembers, isAdmin, cleaningTasks, cleaningActivity, cleaningSettings, fines, cleaningRecoveries } = useApp()
+  const { userProfile, groupMembers, isAdmin, cleaningTasks, cleaningActivity, cleaningSettings, fines, cleaningRecoveries, cleaningRewards, cleaningRewardReviews } = useApp()
   const {
     tasksByKey, markDone, claimSlot, claimRecurring, addHistoricalCleaning, assignSlot, unassignSlot, undoMissed, disputeMark,
     reopenSlot, submitJustification, voteJustification, toggleChecklistItem, disputeChecks, reportChecks, resolveCheckReview, checkReviews,
@@ -434,7 +434,7 @@ export default function CleaningPage() {
         onSubmit={recoveryActions.submit} onReview={recoveryActions.review} submitting={recoveryActions.submitting} error={recoveryActions.error}/>
       <CleaningFinesLog fines={fines}/>
 
-      <CleaningActivityLog activity={cleaningActivity} members={groupMembers}/>
+      <CleaningActivityLog activity={cleaningActivity} members={groupMembers} rewards={cleaningRewards} reviews={cleaningRewardReviews}/>
 
       <CleaningStats cleaningTasks={cleaningTasks} members={groupMembers} fines={fines}/>
     </div>

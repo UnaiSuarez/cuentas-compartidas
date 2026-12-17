@@ -11,6 +11,7 @@ import { formatCurrency } from '../../utils/formatters'
 import { getAvatarByKey, AVATARS, AVATAR_COLORS } from '../../assets/avatars'
 import { notifyTestPush } from '../../utils/pushNotifications'
 import { createLinkCode, watchLinkCode, deleteLinkCode } from '../../utils/telegramLink'
+import CleaningRewardSettings from '../Cleaning/CleaningRewardSettings'
 
 const TELEGRAM_BOT_USERNAME = import.meta.env.VITE_TELEGRAM_BOT_USERNAME
 
@@ -214,6 +215,7 @@ export default function SettingsPage() {
   return (
     <div className="space-y-6">
       <h2 className="text-xl font-bold text-white">Ajustes</h2>
+      {isAdmin && <section className="glass rounded-2xl p-4 sm:p-5"><CleaningRewardSettings/></section>}
 
       {/* ── Mi perfil ─────────────────────────────────────────────────────── */}
       <div className="glass rounded-2xl p-5">
