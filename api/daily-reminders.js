@@ -110,6 +110,12 @@ async function loadMembers(db, memberIds) {
   return members.filter(Boolean)
 }
 
+/** Horario personal de limpieza (día preferido / cambios puntuales), un doc por miembro. */
+async function loadSchedule(db, groupId) {
+  const snap = await getDocs(collection(db, 'groups', groupId, 'cleaningSchedule'))
+  return Object.fromEntries(snap.docs.map(d => [d.id, d.data()]))
+}
+
 /** Historial completo: una racha puede empezar antes de la ventana de detección. */
 async function loadTasks(db, groupId) {
   const snap = await getDocs(collection(db, 'groups', groupId, 'cleaningTasks'))
@@ -386,7 +392,7 @@ export default async function handler(req, res) {
       // ── Limpieza: solo si el grupo la tiene configurada. El "continue" de
       // antes saltaba TODO el grupo (incluido saldo/recurrentes, que son
       // independientes) — ahora solo se salta esta parte.
-      const settings   = { ...defaultCleaningSettings(), ...(group.cleaningSettings || {}) }
+      const settings   = { ...defaultCleaningSettings(), ...(group.cleaningSettings || {}), schedule: await loadSchedule(db, groupId) }
       const cleaningOn = !!(settings.activeDays?.length && settings.startDate)
       let allDays = [], graceByMember = {}, newlyFinedByMember = {}
 

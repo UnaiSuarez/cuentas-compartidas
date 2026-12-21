@@ -9,7 +9,7 @@ import {
   updateDoc, serverTimestamp, writeBatch,
 } from 'firebase/firestore'
 import { auth, db } from '../config/firebase'
-import { defaultCleaningSettings, isActiveDay, todayStr } from '../utils/calculateCleaningRotation'
+import { defaultCleaningSettings, isActiveDay, personalScheduleEnabled, slotsForDate, todayStr } from '../utils/calculateCleaningRotation'
 import { defaultRecurringTransactions } from '../utils/recurringTransactions'
 import { attachApprovedRecoveries } from '../utils/cleaningRecovery'
 import { attachCleaningRewards, defaultRewardSettings } from '../utils/cleaningRewards'
@@ -38,7 +38,14 @@ export function AppProvider({ children }) {
   const [groupSettings, setGroupSettings] = useState(null)
   const [cleaningTasks,    setCleaningTasks]    = useState([])
   const [cleaningActivity, setCleaningActivity] = useState([])
-  const [cleaningSettings, setCleaningSettings] = useState(defaultCleaningSettings())
+  const [baseCleaningSettings, setCleaningSettings] = useState(defaultCleaningSettings())
+  // Horario personal: cada miembro guarda su propio doc en /cleaningSchedule/{uid}
+  // (día preferido + cambios puntuales). Se une a los ajustes como `schedule`.
+  const [cleaningSchedule, setCleaningSchedule] = useState({})
+  const cleaningSettings = useMemo(
+    () => ({ ...baseCleaningSettings, schedule: cleaningSchedule }),
+    [baseCleaningSettings, cleaningSchedule],
+  )
   const [storedFines,      setFines]            = useState([])
   const [cleaningRecoveries, setCleaningRecoveries] = useState([])
   const [cleaningRewards, setCleaningRewards] = useState([])
@@ -48,6 +55,9 @@ export function AppProvider({ children }) {
   useEffect(() => {
     if (!groupId) return
     const unsubscribe = [
+      onSnapshot(collection(db, 'groups', groupId, 'cleaningSchedule'),
+        snap => setCleaningSchedule(Object.fromEntries(snap.docs.map(item => [item.id, item.data()]))),
+        () => setCleaningSchedule({})),
       onSnapshot(collection(db, 'groups', groupId, 'cleaningRewards'), snap => setCleaningRewards(snap.docs.map(item => ({ id: item.id, ...item.data() })))),
       onSnapshot(collection(db, 'groups', groupId, 'cleaningRewardReviews'), snap => setCleaningRewardReviews(snap.docs.map(item => ({ id: item.id, ...item.data() })))),
       onSnapshot(doc(db, 'groups', groupId, 'cleaningRewardSettings', 'main'), snap => setCleaningRewardSettings({ ...(snap.data() || defaultRewardSettings()), configured: snap.exists() })),
@@ -163,6 +173,7 @@ export function AppProvider({ children }) {
     setCleaningTasks([])
     setCleaningActivity([])
     setCleaningSettings(defaultCleaningSettings())
+    setCleaningSchedule({})
     setFines([])
     setCleaningRecoveries([])
     setRecurringTransactions(defaultRecurringTransactions())
@@ -179,6 +190,7 @@ export function AppProvider({ children }) {
     setCleaningTasks([])
     setCleaningActivity([])
     setCleaningSettings(defaultCleaningSettings())
+    setCleaningSchedule({})
     setFines([])
     setCleaningRecoveries([])
     setRecurringTransactions(defaultRecurringTransactions())
@@ -320,17 +332,21 @@ export function AppProvider({ children }) {
   /** Actualiza la configuración de limpieza del grupo (modo, granularidad, zonas, rotación, penalización) */
   async function updateCleaningSettings(newSettings) {
     if (!groupId) return
-    const merged = { ...cleaningSettings, ...newSettings }
+    const merged = { ...baseCleaningSettings, ...newSettings }
+    const effective = { ...merged, schedule: cleaningSchedule }
     const today = todayStr()
+    // Con horario personal, el día de limpieza de cada semana puede no ser el del grupo.
+    const isScheduledDate = date => personalScheduleEnabled(effective)
+      ? slotsForDate(date, effective, groupMembers).length > 0
+      : isActiveDay(new Date(`${date}T00:00:00`), merged.activeDays)
     const obsoleteTasks = cleaningTasks.filter(task =>
-      task.source !== 'historical' && task.date >= today &&
-      !isActiveDay(new Date(`${task.date}T00:00:00`), merged.activeDays)
+      task.source !== 'historical' && task.date >= today && !isScheduledDate(task.date)
     )
     const obsoleteTaskKeys = new Set(obsoleteTasks.map(task => `${task.date}_${task.slotId}`))
     const obsoleteFines = fines.filter(fine =>
       fine.status !== 'reversed' && (
         obsoleteTaskKeys.has(fine.taskKey) ||
-        (fine.date >= today && !isActiveDay(new Date(`${fine.date}T00:00:00`), merged.activeDays))
+        (fine.date >= today && !isScheduledDate(fine.date))
       )
     )
     const batch = writeBatch(db)

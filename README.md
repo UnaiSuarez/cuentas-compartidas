@@ -74,6 +74,12 @@ VITE_FIREBASE_APP_ID=1:123456789:web:abc123
 
 La fuente de verdad es [`firestore.rules`](firestore.rules). Publica ese archivo completo desde Firebase Console → Firestore → Reglas. No uses copias antiguas de las reglas: faltan permisos y colecciones de limpieza, recurrentes y Telegram.
 
+### Horario personal de limpieza (día preferido y cambio de turno)
+
+Con reparto automático y **un único día de limpieza por semana**, cada persona puede elegir el día que le va bien (se aplica desde el lunes de la semana siguiente) y mover solo su próximo turno a otro día de esa misma semana. La rotación (quién limpia cada semana) no cambia. Se guarda en `groups/{id}/cleaningSchedule/{uid}`; cada persona solo escribe su propio documento. **Hay que publicar `firestore.rules` en Firebase Console** para que funcione.
+
+Para volver a la versión anterior a esta función: `main` antes de fusionar esta rama es la versión anterior (commit `050e37f`); en Vercel también se puede promover el despliegue de producción previo.
+
 Los permisos pendientes detectados en esta revisión se describen en [el informe](docs/REVISION_REPOSITORIO_2026-11-02.md); comprueba las reglas desplegadas antes de atribuirles el mismo comportamiento.
 
 ### 5. Índices Firestore

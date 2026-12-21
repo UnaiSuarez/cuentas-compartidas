@@ -11,6 +11,7 @@ import Confetti from '../Common/Confetti'
 import CleaningCalendar from './CleaningCalendar'
 import CleaningStats from './CleaningStats'
 import CleaningSettingsPanel from './CleaningSettingsPanel'
+import CleaningMySchedule from './CleaningMySchedule'
 import CleaningFinesLog from './CleaningFinesLog'
 import CleaningActivityLog from './CleaningActivityLog'
 import CleaningRecoveryPanel from './CleaningRecoveryPanel'
@@ -250,7 +251,7 @@ export default function CleaningPage() {
   const {
     tasksByKey, markDone, claimSlot, claimRecurring, addHistoricalCleaning, assignSlot, unassignSlot, undoMissed, disputeMark,
     reopenSlot, submitJustification, voteJustification, toggleChecklistItem, disputeChecks, reportChecks, resolveCheckReview, checkReviews,
-    runChecks, updateCleaningSettings, submitting, error,
+    runChecks, updateCleaningSettings, myUpcomingTurns, setMyPreferredDay, moveMyTurn, submitting, error,
   } = useCleaning()
 
   const [selectedDate, setSelectedDate] = useState(todayStr())
@@ -296,7 +297,7 @@ export default function CleaningPage() {
   // de esa ventana, los slots de días activos que sigan sin resolver.
   const graceOriginSlots = useMemo(() => {
     const graceDays = Math.max(0, Number(cleaningSettings.graceDays) || 0)
-    if (!graceDays || slotsForDate(selectedDate, cleaningSettings).length) return []
+    if (!graceDays || slotsForDate(selectedDate, cleaningSettings, groupMembers).length) return []
     const centerDate = new Date(`${selectedDate}T00:00:00`)
     const pastDays = buildCalendarDays(cleaningSettings, groupMembers, calendarTasksByKey, centerDate, graceDays, -1)
     return pastDays.flatMap(day => day.slots.filter(slot => slot.status === 'pending' || slot.status === 'justification_pending'))
@@ -361,6 +362,11 @@ export default function CleaningPage() {
         tasksByKey={calendarTasksByKey}
         selectedDate={selectedDate}
         onSelectDate={setSelectedDate}
+      />
+
+      <CleaningMySchedule
+        settings={cleaningSettings} myUid={userProfile?.id}
+        turns={myUpcomingTurns()} onSetPreferred={setMyPreferredDay} onMoveTurn={moveMyTurn} submitting={submitting}
       />
 
       <div className="glass rounded-2xl p-5">

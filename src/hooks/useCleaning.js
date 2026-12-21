@@ -13,12 +13,14 @@ import {
   collection, addDoc, getDocs, serverTimestamp,
   runTransaction, writeBatch, onSnapshot,
 } from 'firebase/firestore'
-import { addDays, getISODay, differenceInCalendarDays } from 'date-fns'
+import { addDays, getISODay, differenceInCalendarDays, format } from 'date-fns'
+import { es } from 'date-fns/locale'
 import { db } from '../config/firebase'
 import { useApp } from '../context/AppContext'
 import { useChat } from './useChat'
 import {
   autoAssignee, buildCalendarDays, taskKeyOf, todayStr, dateStr, slotsForDate, includeOutstandingCheckDisputes,
+  upcomingTurnsFor,
 } from '../utils/calculateCleaningRotation'
 import { activeFinesForTask, nextCleaningFineId } from '../utils/cleaningFines'
 import { cleaningFineSnapshot, checklistItemsForSlot } from '../utils/cleaningPenalty'
@@ -83,6 +85,90 @@ export function useCleaning() {
     })))
   }
 
+
+  // ── Horario personal (día preferido y cambios puntuales de turno) ──
+  function scheduleRef(uid) {
+    return doc(db, 'groups', groupId, 'cleaningSchedule', uid)
+  }
+
+  /** Próximos turnos de la persona (con la fecha real que les corresponde). */
+  function myUpcomingTurns(weeks = 6) {
+    if (!userProfile) return []
+    return upcomingTurnsFor(userProfile.id, groupMembers, cleaningSettings, todayStr(), weeks)
+  }
+
+  /**
+   * Guarda mi día preferido (1=lunes..7=domingo; null = el día del grupo).
+   * Vale desde el lunes de la semana que viene: nunca cambia semanas ya
+   * empezadas, así no puede dejar un turno de esta semana "atrasado" de golpe.
+   */
+  async function setMyPreferredDay(day) {
+    if (!groupId || !userProfile) return
+    const uid = userProfile.id
+    const monday = addDays(new Date(`${todayStr()}T00:00:00`), -(getISODay(new Date()) - 1))
+    const from = dateStr(addDays(monday, 7))
+    const mine = cleaningSettings.schedule?.[uid] || {}
+    const preferred = [...(mine.preferred || []).filter(entry => entry.from < from), { from, day: day || null }].slice(-20)
+    setSubmitting(true)
+    setError(null)
+    try {
+      await setDoc(scheduleRef(uid), { preferred, moves: mine.moves || {}, updatedAt: serverTimestamp() })
+    } catch (e) {
+      setError('No se pudo guardar tu día: ' + e.message)
+      throw e
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  /**
+   * Mueve SOLO mi turno de esa semana a otro día (de lunes a domingo, hoy o
+   * después). `newDate = null` deshace el cambio y vuelve a mi día habitual.
+   */
+  async function moveMyTurn(turn, newDate) {
+    if (!groupId || !userProfile || !turn) return
+    const uid = userProfile.id
+    const today = todayStr()
+    const zones = cleaningSettings.zones || []
+    if (newDate && (newDate < today || newDate < turn.mondayKey || newDate > turn.sundayKey)) {
+      throw new Error('Elige un día de esa misma semana que no haya pasado.')
+    }
+    if (turn.date < today) throw new Error('Ese turno ya ha pasado y no se puede mover.')
+    const closed = zones.some(zone =>
+      ['done', 'missed', 'justification_pending', 'excused'].includes(tasksByKey[taskKeyOf(turn.date, zone.id)]?.status))
+    if (closed) throw new Error('Ese turno ya está cerrado y no se puede mover.')
+
+    const mine = cleaningSettings.schedule?.[uid] || {}
+    const keepFrom = dateStr(addDays(new Date(`${today}T00:00:00`), -60))
+    const moves = Object.fromEntries(Object.entries(mine.moves || {}).filter(([key]) => key >= keepFrom && key !== turn.baseKey))
+    if (newDate) moves[turn.baseKey] = newDate
+
+    setSubmitting(true)
+    setError(null)
+    try {
+      const batch = writeBatch(db)
+      // Si ya había un documento pendiente (p. ej. checklist a medias) en la fecha antigua,
+      // se retira para que no cuente como incumplido al pasar esa fecha.
+      zones.forEach(zone => {
+        const old = tasksByKey[taskKeyOf(turn.date, zone.id)]
+        if (old && old.status === 'pending' && old.assignedTo === uid) batch.delete(taskRef(taskKeyOf(turn.date, zone.id)))
+      })
+      batch.set(scheduleRef(uid), { preferred: mine.preferred || [], moves, updatedAt: serverTimestamp() })
+      await batch.commit()
+      const label = newDate
+        ? format(new Date(`${newDate}T00:00:00`), "EEEE d 'de' MMMM", { locale: es })
+        : format(new Date(`${turn.baseKey}T00:00:00`), "EEEE d 'de' MMMM", { locale: es })
+      try {
+        await sendSystemMessage(`🧹 ${userProfile.name || 'Alguien'} ${newDate ? 'ha movido' : 'ha dejado en su día habitual'} su turno de limpieza: ${label}.`)
+      } catch { /* el aviso al chat es opcional */ }
+    } catch (e) {
+      setError('No se pudo mover el turno: ' + e.message)
+      throw e
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   /** Marca un slot como limpiado. */
   async function markDone(slot) {
     if (!groupId || !userProfile || !slot.assignedTo) return
@@ -123,7 +209,7 @@ export function useCleaning() {
   async function addHistoricalCleaning(date, slotId, assignedTo, status) {
     if (!groupId || !userProfile || !assignedTo || !['done', 'missed', 'pending'].includes(status)) return
     const configuredZone = cleaningSettings.zones?.find(zone => zone.id === slotId)
-    const slot = slotsForDate(date, { ...cleaningSettings, startDate: cleaningSettings.startDate || date })
+    const slot = slotsForDate(date, { ...cleaningSettings, startDate: cleaningSettings.startDate || date }, groupMembers)
       .find(candidate => candidate.slotId === slotId)
       || (slotId === 'day'
         ? { slotId: 'day', zoneId: null, zoneLabel: 'Limpieza general', zoneIcon: '🧹' }
@@ -197,7 +283,7 @@ export function useCleaning() {
     const selectedWeekday = getISODay(new Date(`${slot.date}T00:00:00`))
     for (let date = new Date(`${startDate}T00:00:00`); date <= new Date(`${endDate}T00:00:00`); date = addDays(date, 1)) {
       const dateKey = dateStr(date)
-      if (getISODay(date) === selectedWeekday && slotsForDate(dateKey, cleaningSettings).some(candidate => candidate.slotId === slot.slotId)) days.push(dateKey)
+      if (getISODay(date) === selectedWeekday && slotsForDate(dateKey, cleaningSettings, groupMembers).some(candidate => candidate.slotId === slot.slotId)) days.push(dateKey)
     }
     if (!days.length) throw new Error('No hay días de limpieza configurados en ese intervalo para esta tarea.')
     if (days.length > 180) throw new Error('El intervalo es demasiado largo. Elige un máximo de 180 días de limpieza.')
@@ -753,6 +839,7 @@ export function useCleaning() {
     reopenSlot, submitJustification, voteJustification, toggleChecklistItem, disputeChecks, reportChecks, resolveCheckReview, checkReviews,
     runChecks,
     updateCleaningSettings,
+    myUpcomingTurns, setMyPreferredDay, moveMyTurn,
     submitting, error, setError,
   }
 }

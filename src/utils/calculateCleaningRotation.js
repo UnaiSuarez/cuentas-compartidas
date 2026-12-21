@@ -25,6 +25,17 @@
  *     de "pendiente" (se marca hecho, se falla, o en manual cuando hay
  *     asignación), igual que un calendario que solo anota excepciones.
  *
+ *   - Horario personal (solo modo 'auto' y un único día activo por semana):
+ *     la rotación NO cambia (quién limpia cada semana sale igual), solo el día
+ *     de esa semana (lunes-domingo) en que cae el turno de cada persona:
+ *       1) cambio puntual (`schedule[uid].moves[fechaBase] = fecha`), si lo hay;
+ *       2) si no, su día preferido (`schedule[uid].preferred`, lista de
+ *          `{ from: lunes, day: 1..7|null }`; vale el último con `from` <= lunes
+ *          de esa semana, así un cambio nunca reescribe semanas pasadas);
+ *       3) si no, el día del grupo.
+ *     `settings.schedule` lo rellena AppContext desde /groups/{id}/cleaningSchedule/{uid}
+ *     (cada persona escribe solo el suyo).
+ *
  * Doc de /groups/{groupId}/cleaningTasks/{date_slotId}:
  *   date, slotId, zoneId, zoneLabel, assignedTo, status ('pending'|'done'|'missed'),
  *   source ('auto'|'signup'|'recurring'|'admin'|'historical'), doneBy?, doneAt?, createdAt,
@@ -100,13 +111,21 @@ export function isActiveDay(dateObj, activeDays) {
  *             programado reciente (`cleaningSettings.graceDays`)
  *   null    → no configurado, anterior a startDate, o fuera de ambos casos
  */
-export function dayScheduleState(dateObj, settings) {
+export function dayScheduleState(dateObj, settings, members) {
   const { activeDays, startDate, graceDays } = settings
   if (!activeDays?.length || !startDate) return null
   if (dateObj < new Date(`${startDate}T00:00:00`)) return null
-  if (isActiveDay(dateObj, activeDays)) return 'due'
-
   const grace = Math.max(0, Number(graceDays) || 0)
+
+  if (hasPersonalSchedule(settings, members)) {
+    if (slotsForDate(dateStr(dateObj), settings, members).length) return 'due'
+    for (let back = 1; back <= grace; back++) {
+      if (slotsForDate(dateStr(addDays(dateObj, -back)), settings, members).length) return 'grace'
+    }
+    return null
+  }
+
+  if (isActiveDay(dateObj, activeDays)) return 'due'
   for (let back = 1; back <= grace; back++) {
     if (isActiveDay(addDays(dateObj, -back), activeDays)) return 'grace'
   }
@@ -143,33 +162,127 @@ export function occurrenceIndex(dateKey, settings) {
  * ('day') o una distinta por zona ('task'). Cada slot lleva su `checklist`
  * resuelto (el propio de la zona, o uno por defecto vía `checklistForZone`).
  */
-export function slotsForDate(dateKey, settings) {
+export function slotsForDate(dateKey, settings, members) {
   const dateObj = new Date(`${dateKey}T00:00:00`)
   if (!settings.startDate || dateObj < new Date(`${settings.startDate}T00:00:00`)) return []
-  if (!isActiveDay(dateObj, settings.activeDays)) return []
 
-  return (settings.zones || []).map(z => ({
+  const toSlot = z => ({
     slotId: z.id, zoneId: z.id, zoneLabel: z.label, zoneIcon: z.icon,
     checklist: checklistForZone(z),
-  }))
+  })
+
+  if (hasPersonalSchedule(settings, members)) {
+    return (settings.zones || [])
+      .filter(z => turnForSlot(dateKey, z.id, members, settings)?.date === dateKey)
+      .map(toSlot)
+  }
+
+  if (!isActiveDay(dateObj, settings.activeDays)) return []
+  return (settings.zones || []).map(toSlot)
+}
+
+function rotationOrderFor(settings, members) {
+  return settings.rotationOrder?.length
+    ? settings.rotationOrder.filter(uid => members.some(m => m.id === uid))
+    : members.map(m => m.id)
+}
+
+function zoneOffsetFor(settings, slotId) {
+  return settings.granularity === 'task'
+    ? Math.max((settings.zones || []).findIndex(z => z.id === slotId), 0)
+    : 0
+}
+
+/**
+ * El horario personal solo se aplica con reparto automático y un único día de
+ * limpieza por semana: con varios días por semana no hay un "turno semanal"
+ * que mover y todo funciona como siempre.
+ */
+export function personalScheduleEnabled(settings) {
+  return settings.mode !== 'manual' && settings.activeDays?.length === 1 && !!settings.startDate
+}
+
+function hasPersonalSchedule(settings, members) {
+  return personalScheduleEnabled(settings) && Array.isArray(members) && members.length > 0
+}
+
+function weekMonday(dateObj) {
+  return addDays(dateObj, -(isoWeekday(dateObj) - 1))
+}
+
+/** Último día preferido vigente para la semana que empieza en `mondayKey`. */
+export function preferredDayAt(entries, mondayKey) {
+  let day = null
+  let latest = ''
+  for (const entry of entries || []) {
+    if (entry?.from && entry.from <= mondayKey && entry.from >= latest) {
+      latest = entry.from
+      day = Number(entry.day) >= 1 && Number(entry.day) <= 7 ? Number(entry.day) : null
+    }
+  }
+  return day
+}
+
+/**
+ * Turno de un slot en la semana (lunes-domingo) de `dateKey`:
+ * quién limpia (sale de la rotación por la fecha base del grupo) y en qué
+ * fecha cae según el horario personal de esa persona. null si esa semana aún
+ * no cuenta (anterior a startDate).
+ */
+export function turnForSlot(dateKey, slotId, members, settings) {
+  const monday = weekMonday(new Date(`${dateKey}T00:00:00`))
+  const baseKey = dateStr(addDays(monday, settings.activeDays[0] - 1))
+  const occ = occurrenceIndex(baseKey, settings)
+  if (occ === null) return null
+
+  const order = rotationOrderFor(settings, members)
+  if (!order.length) return null
+  const assignee = order[(occ + zoneOffsetFor(settings, slotId)) % order.length]
+
+  const mondayKey = dateStr(monday)
+  const sundayKey = dateStr(addDays(monday, 6))
+  const personal = settings.schedule?.[assignee]
+  const move = personal?.moves?.[baseKey]
+  let date = baseKey
+  if (move && move >= mondayKey && move <= sundayKey) {
+    date = move
+  } else {
+    const day = preferredDayAt(personal?.preferred, mondayKey)
+    if (day) date = dateStr(addDays(monday, day - 1))
+  }
+  return { assignee, date, baseKey, mondayKey, sundayKey }
+}
+
+/** Próximos turnos de `uid` (semana de lunes a domingo, fecha actual y base del grupo). */
+export function upcomingTurnsFor(uid, members, settings, fromKey, weeks = 8) {
+  if (!hasPersonalSchedule(settings, members)) return []
+  const start = weekMonday(new Date(`${fromKey}T00:00:00`))
+  const turns = []
+  for (let w = 0; w < weeks; w++) {
+    const probe = dateStr(addDays(start, w * 7))
+    const mine = (settings.zones || [])
+      .map(z => turnForSlot(probe, z.id, members, settings))
+      .filter(turn => turn?.assignee === uid)
+    if (mine.length) turns.push({ ...mine[0], zoneCount: mine.length })
+  }
+  return turns
 }
 
 /** uid asignado por rotación determinista (modo automático, sin estado guardado). */
 export function autoAssignee(dateKey, slotId, members, settings) {
   if (!members.length) return null
+  if (personalScheduleEnabled(settings)) {
+    const turn = turnForSlot(dateKey, slotId, members, settings)
+    return turn && turn.date === dateKey ? turn.assignee : null
+  }
+
   const occ = occurrenceIndex(dateKey, settings)
   if (occ === null) return null
 
-  const order = (settings.rotationOrder?.length
-    ? settings.rotationOrder.filter(uid => members.some(m => m.id === uid))
-    : members.map(m => m.id))
+  const order = rotationOrderFor(settings, members)
   if (!order.length) return null
 
-  const zoneOffset = settings.granularity === 'task'
-    ? Math.max((settings.zones || []).findIndex(z => z.id === slotId), 0)
-    : 0
-
-  const idx = (occ + zoneOffset) % order.length
+  const idx = (occ + zoneOffsetFor(settings, slotId)) % order.length
   return order[idx]
 }
 
@@ -193,7 +306,7 @@ export function buildCalendarDays(settings, members, tasksByKey, centerDate, day
   for (let offset = -daysBefore; offset <= daysAfter; offset++) {
     const d   = addDays(centerDate, offset)
     const key = dateStr(d)
-    const regularSlots = slotsForDate(key, settings).map(slot => {
+    const regularSlots = slotsForDate(key, settings, members).map(slot => {
       const taskKey    = taskKeyOf(key, slot.slotId)
       const task       = tasksByKey[taskKey] || null
       const assignedTo = resolveAssignee(task, key, slot.slotId, members, settings)

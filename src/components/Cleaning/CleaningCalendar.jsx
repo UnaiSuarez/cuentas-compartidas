@@ -67,7 +67,7 @@ export default function CleaningCalendar({ settings, members, tasksByKey, select
           const inMonth      = isSameMonth(day.dateObj, monthDate)
           const isSelected   = selectedDate === day.date
           const todayCell    = isToday(day.dateObj)
-          const scheduleState = dayScheduleState(day.dateObj, settings)
+          const scheduleState = dayScheduleState(day.dateObj, settings, members)
           return (
             <button
               key={day.date}

@@ -316,6 +316,21 @@ service cloud.firestore {
         allow delete: if taskMember() && (!('checkDispute' in resource.data) || taskAdmin());
       }
 
+      // Horario personal de limpieza: cada miembro escribe SOLO su propio doc
+      // (día preferido y cambios puntuales de su turno); el resto del grupo y
+      // el cron solo lo leen para calcular el calendario.
+      match /cleaningSchedule/{uid} {
+        function scheduleMember() {
+          return request.auth != null && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+        }
+        allow read: if isServiceAccount() || scheduleMember();
+        allow create, update: if scheduleMember() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['preferred', 'moves', 'updatedAt'])
+          && request.resource.data.preferred is list && request.resource.data.preferred.size() <= 30
+          && request.resource.data.moves is map && request.resource.data.moves.size() <= 30;
+        allow delete: if scheduleMember() && request.auth.uid == uid;
+      }
+
       match /cleaningCheckReviews/{reviewId} {
         function member() {
           return request.auth != null && request.auth.uid in
