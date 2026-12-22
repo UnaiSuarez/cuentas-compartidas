@@ -316,19 +316,42 @@ service cloud.firestore {
         allow delete: if taskMember() && (!('checkDispute' in resource.data) || taskAdmin());
       }
 
-      // Horario personal de limpieza: cada miembro escribe SOLO su propio doc
-      // (día preferido y cambios puntuales de su turno); el resto del grupo y
-      // el cron solo lo leen para calcular el calendario.
-      match /cleaningSchedule/{uid} {
+      // Un documento por persona, tipo y semana. Las semanas pasadas se conservan.
+      match /cleaningSchedule/{entryId} {
         function scheduleMember() {
           return request.auth != null && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
         }
+        function dayStart(day) {
+          return timestamp.date(1970, 1, 1) + duration.value(day, 'd');
+        }
+        function isInWeek(day, week) {
+          return day is int && day >= week && day < week + 7;
+        }
+        function validEntry() {
+          let entry = request.resource.data;
+          return scheduleMember() && entry.uid == request.auth.uid
+            && entry.week is int && entry.week >= 0 && entry.week <= 100000 && entry.week % 7 == 4
+            && entryId == entry.uid + '_' + entry.kind + '_' + string(entry.week)
+            && entry.updatedAt == request.time
+            && ((entry.kind == 'preferred'
+                && entry.keys().hasOnly(['uid', 'kind', 'week', 'day', 'updatedAt'])
+                && entry.day is int && entry.day >= 0 && entry.day <= 7
+                && request.time < dayStart(entry.week))
+              || (entry.kind == 'move'
+                && entry.keys().hasOnly(['uid', 'kind', 'week', 'day', 'moved', 'baseDay', 'updatedAt'])
+                && isInWeek(entry.day, entry.week) && isInWeek(entry.baseDay, entry.week)
+                && entry.moved is bool && request.time < dayStart(entry.day + 1)));
+        }
         allow read: if isServiceAccount() || scheduleMember();
-        allow create, update: if scheduleMember() && request.auth.uid == uid
-          && request.resource.data.keys().hasOnly(['preferred', 'moves', 'updatedAt'])
-          && request.resource.data.preferred is list && request.resource.data.preferred.size() <= 30
-          && request.resource.data.moves is map && request.resource.data.moves.size() <= 30;
-        allow delete: if scheduleMember() && request.auth.uid == uid;
+        allow create: if validEntry()
+          && (request.resource.data.kind != 'move' || request.time < dayStart(request.resource.data.baseDay + 1));
+        allow update: if validEntry()
+          && resource.data.uid == request.auth.uid
+          && resource.data.kind == request.resource.data.kind
+          && resource.data.week == request.resource.data.week
+          && (resource.data.kind != 'move'
+            || (resource.data.baseDay == request.resource.data.baseDay
+              && request.time < dayStart(resource.data.day + 1)));
       }
 
       match /cleaningCheckReviews/{reviewId} {

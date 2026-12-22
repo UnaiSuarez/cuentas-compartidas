@@ -32,13 +32,13 @@ export default function CleaningMySchedule({ settings, myUid, turns, onSetPrefer
   const lastPreferred = mine?.preferred?.length ? mine.preferred[mine.preferred.length - 1] : null
   const [draft, setDraft] = useState(null)
 
-  if (!myUid || !personalScheduleEnabled(settings)) return null
+  if (!myUid || !personalScheduleEnabled(settings) || !settings.scheduleReady) return null
 
   const groupDay = settings.activeDays[0]
   const current = lastPreferred?.day || 0
   const selected = draft ?? current
   const today = todayStr()
-  const nextTurns = turns.slice(0, 3)
+  const nextTurns = turns.filter(turn => turn.date >= today).slice(0, 3)
 
   async function savePreferred() {
     setError(''); setSaved(false)
@@ -87,7 +87,7 @@ export default function CleaningMySchedule({ settings, myUid, turns, onSetPrefer
         <div className="space-y-2">
           <p className="text-xs text-slate-300">Mis próximos turnos</p>
           {nextTurns.map(turn => {
-            const moved = !!mine?.moves?.[turn.baseKey]
+            const moved = turn.moved
             const canMove = turn.date >= today
             return (
               <div key={turn.baseKey} className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-800/40 p-3">
@@ -102,7 +102,7 @@ export default function CleaningMySchedule({ settings, myUid, turns, onSetPrefer
                       className="rounded-lg bg-slate-800/60 border border-slate-700/40 px-2 py-1.5 text-xs text-white capitalize">
                       {movableDays(turn, today).map(key => <option key={key} value={key}>{longDate(key)}</option>)}
                     </select>
-                    {moved && (
+                    {moved && turn.usualDate >= today && (
                       <button type="button" onClick={() => move(turn, null)} disabled={submitting}
                         className="flex items-center gap-1 rounded-lg border border-slate-600/50 px-2 py-1.5 text-xs text-slate-300 transition-all hover:bg-slate-700/40 disabled:opacity-40">
                         <Undo2 size={12}/> Día habitual

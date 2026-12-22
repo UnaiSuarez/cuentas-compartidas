@@ -63,6 +63,7 @@ import { cleaningFineSnapshot, checklistItemsForSlot } from '../src/utils/cleani
 import { attachApprovedRecoveries } from '../src/utils/cleaningRecovery.js'
 import { attachCleaningRewards } from '../src/utils/cleaningRewards.js'
 import { syncStreakRewards } from '../src/utils/cleaningRewardActions.js'
+import { readCleaningSchedule } from '../src/utils/cleaningSchedule.js'
 
 const firebaseConfig = {
   apiKey:            process.env.VITE_FIREBASE_API_KEY,
@@ -113,7 +114,7 @@ async function loadMembers(db, memberIds) {
 /** Horario personal de limpieza (día preferido / cambios puntuales), un doc por miembro. */
 async function loadSchedule(db, groupId) {
   const snap = await getDocs(collection(db, 'groups', groupId, 'cleaningSchedule'))
-  return Object.fromEntries(snap.docs.map(d => [d.id, d.data()]))
+  return readCleaningSchedule(snap.docs.map(d => ({ ...d.data(), id: d.id })))
 }
 
 /** Historial completo: una racha puede empezar antes de la ventana de detección. */

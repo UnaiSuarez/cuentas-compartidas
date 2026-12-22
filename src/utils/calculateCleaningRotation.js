@@ -33,8 +33,7 @@
  *          `{ from: lunes, day: 1..7|null }`; vale el último con `from` <= lunes
  *          de esa semana, así un cambio nunca reescribe semanas pasadas);
  *       3) si no, el día del grupo.
- *     `settings.schedule` lo rellena AppContext desde /groups/{id}/cleaningSchedule/{uid}
- *     (cada persona escribe solo el suyo).
+ *     `settings.schedule` se reconstruye desde los documentos semanales de cada miembro.
  *
  * Doc de /groups/{groupId}/cleaningTasks/{date_slotId}:
  *   date, slotId, zoneId, zoneLabel, assignedTo, status ('pending'|'done'|'missed'),
@@ -242,15 +241,15 @@ export function turnForSlot(dateKey, slotId, members, settings) {
   const mondayKey = dateStr(monday)
   const sundayKey = dateStr(addDays(monday, 6))
   const personal = settings.schedule?.[assignee]
-  const move = personal?.moves?.[baseKey]
-  let date = baseKey
-  if (move && move >= mondayKey && move <= sundayKey) {
-    date = move
-  } else {
-    const day = preferredDayAt(personal?.preferred, mondayKey)
-    if (day) date = dateStr(addDays(monday, day - 1))
-  }
-  return { assignee, date, baseKey, mondayKey, sundayKey }
+  const move = Object.hasOwn(personal?.weeklyMoves || {}, mondayKey)
+    ? personal.weeklyMoves[mondayKey]
+    : personal?.moves?.[baseKey]
+  const day = preferredDayAt(personal?.preferred, mondayKey)
+  const preferred = day ? dateStr(addDays(monday, day - 1)) : baseKey
+  const usualDate = preferred < settings.startDate ? baseKey : preferred
+  const moved = !!move && move >= mondayKey && move <= sundayKey && move >= settings.startDate
+  const date = moved ? move : usualDate
+  return { assignee, date, usualDate, moved, baseKey, mondayKey, sundayKey }
 }
 
 /** Próximos turnos de `uid` (semana de lunes a domingo, fecha actual y base del grupo). */

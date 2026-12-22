@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { initializeApp, deleteApp } from 'firebase/app'
-import { getFirestore, connectFirestoreEmulator, doc, setDoc, updateDoc, getDoc, serverTimestamp, Timestamp, terminate } from 'firebase/firestore'
+import { getFirestore, connectFirestoreEmulator, doc, setDoc, updateDoc, deleteDoc, getDoc, serverTimestamp, Timestamp, terminate } from 'firebase/firestore'
+import { scheduleDay } from '../src/utils/cleaningSchedule.js'
 import { adjustCleaningFine } from '../src/utils/cleaningFineAdjustments.js'
 import { submitCleaningRecovery, reviewCleaningRecovery, approveCleaningRecoveryAsAdmin } from '../src/utils/cleaningRecoveryActions.js'
 import { attachApprovedRecoveries } from '../src/utils/cleaningRecovery.js'
@@ -33,6 +34,21 @@ test('reglas reales: ajustes solo admin, historial inmutable, aprobación opcion
   }
   try {
     await setDoc(ref(admin), { createdBy:'a', memberIds:['a','b','c'], cleaningSettings:{mode:'manual',activeDays:[],zones:[],startDate:date} })
+    const asDay = scheduleDay(new Date(now).toISOString().slice(0, 10))
+    const nextWeek = asDay + 7 - (asDay - 4) % 7
+    const scheduleRef = (db, kind, week) => ref(db, 'cleaningSchedule', `b_${kind}_${week}`)
+    const move = week => ({
+      uid: 'b', kind: 'move', week, baseDay: week + 4, day: week + 2, moved: true, updatedAt: serverTimestamp(),
+    })
+    await setDoc(scheduleRef(member, 'move', nextWeek), move(nextWeek))
+    await setDoc(scheduleRef(member, 'move', nextWeek + 70), move(nextWeek + 70))
+    assert.equal((await getDoc(scheduleRef(admin, 'move', nextWeek))).data().day, nextWeek + 2)
+    await denied(setDoc(scheduleRef(admin, 'move', nextWeek), move(nextWeek)))
+    await denied(deleteDoc(scheduleRef(member, 'move', nextWeek)))
+    await denied(setDoc(scheduleRef(member, 'move', nextWeek - 14), move(nextWeek - 14)))
+    const preferred = week => ({ uid: 'b', kind: 'preferred', week, day: 3, updatedAt: serverTimestamp() })
+    await setDoc(scheduleRef(member, 'preferred', nextWeek), preferred(nextWeek))
+    await denied(setDoc(scheduleRef(member, 'preferred', nextWeek - 7), preferred(nextWeek - 7)))
     await denied(updateDoc(ref(member), { createdBy:'b' }))
     await denied(updateDoc(ref(member), { cleaningSettings:{penalty:{recovery:{requiresReview:false}}} }))
     await setDoc(ref(admin,'fines','fine'), fine('fine', true))

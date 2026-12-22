@@ -20,8 +20,9 @@ import { useApp } from '../context/AppContext'
 import { useChat } from './useChat'
 import {
   autoAssignee, buildCalendarDays, taskKeyOf, todayStr, dateStr, slotsForDate, includeOutstandingCheckDisputes,
-  upcomingTurnsFor,
+  upcomingTurnsFor, personalScheduleEnabled,
 } from '../utils/calculateCleaningRotation'
+import { scheduleDay } from '../utils/cleaningSchedule'
 import { activeFinesForTask, nextCleaningFineId } from '../utils/cleaningFines'
 import { cleaningFineSnapshot, checklistItemsForSlot } from '../utils/cleaningPenalty'
 import { disputeCleaningChecks, reportCleaningChecks, resolveCleaningCheckReview } from '../utils/cleaningCheckDisputes'
@@ -87,8 +88,8 @@ export function useCleaning() {
 
 
   // ── Horario personal (día preferido y cambios puntuales de turno) ──
-  function scheduleRef(uid) {
-    return doc(db, 'groups', groupId, 'cleaningSchedule', uid)
+  function scheduleRef(uid, kind, week) {
+    return doc(db, 'groups', groupId, 'cleaningSchedule', `${uid}_${kind}_${week}`)
   }
 
   /** Próximos turnos de la persona (con la fecha real que les corresponde). */
@@ -105,14 +106,15 @@ export function useCleaning() {
   async function setMyPreferredDay(day) {
     if (!groupId || !userProfile) return
     const uid = userProfile.id
-    const monday = addDays(new Date(`${todayStr()}T00:00:00`), -(getISODay(new Date()) - 1))
-    const from = dateStr(addDays(monday, 7))
-    const mine = cleaningSettings.schedule?.[uid] || {}
-    const preferred = [...(mine.preferred || []).filter(entry => entry.from < from), { from, day: day || null }].slice(-20)
+    if (!cleaningSettings.scheduleReady) throw new Error('Espera a que se cargue tu horario.')
+    const today = new Date(`${todayStr()}T00:00:00`)
+    const week = scheduleDay(dateStr(addDays(today, 8 - getISODay(today))))
     setSubmitting(true)
     setError(null)
     try {
-      await setDoc(scheduleRef(uid), { preferred, moves: mine.moves || {}, updatedAt: serverTimestamp() })
+      await setDoc(scheduleRef(uid, 'preferred', week), {
+        uid, kind: 'preferred', week, day: day || 0, updatedAt: serverTimestamp(),
+      })
     } catch (e) {
       setError('No se pudo guardar tu día: ' + e.message)
       throw e
@@ -127,37 +129,39 @@ export function useCleaning() {
    */
   async function moveMyTurn(turn, newDate) {
     if (!groupId || !userProfile || !turn) return
+    if (!cleaningSettings.scheduleReady) throw new Error('Espera a que se cargue tu horario.')
     const uid = userProfile.id
     const today = todayStr()
     const zones = cleaningSettings.zones || []
-    if (newDate && (newDate < today || newDate < turn.mondayKey || newDate > turn.sundayKey)) {
+    const target = newDate ?? turn.usualDate
+    if (target < today || target < turn.mondayKey || target > turn.sundayKey || target < cleaningSettings.startDate) {
       throw new Error('Elige un día de esa misma semana que no haya pasado.')
     }
     if (turn.date < today) throw new Error('Ese turno ya ha pasado y no se puede mover.')
-    const closed = zones.some(zone =>
-      ['done', 'missed', 'justification_pending', 'excused'].includes(tasksByKey[taskKeyOf(turn.date, zone.id)]?.status))
-    if (closed) throw new Error('Ese turno ya está cerrado y no se puede mover.')
-
-    const mine = cleaningSettings.schedule?.[uid] || {}
-    const keepFrom = dateStr(addDays(new Date(`${today}T00:00:00`), -60))
-    const moves = Object.fromEntries(Object.entries(mine.moves || {}).filter(([key]) => key >= keepFrom && key !== turn.baseKey))
-    if (newDate) moves[turn.baseKey] = newDate
+    const week = scheduleDay(turn.mondayKey)
+    const ref = scheduleRef(uid, 'move', week)
 
     setSubmitting(true)
     setError(null)
     try {
-      const batch = writeBatch(db)
-      // Si ya había un documento pendiente (p. ej. checklist a medias) en la fecha antigua,
-      // se retira para que no cuente como incumplido al pasar esa fecha.
-      zones.forEach(zone => {
-        const old = tasksByKey[taskKeyOf(turn.date, zone.id)]
-        if (old && old.status === 'pending' && old.assignedTo === uid) batch.delete(taskRef(taskKeyOf(turn.date, zone.id)))
+      await runTransaction(db, async tx => {
+        const refs = zones.map(zone => taskRef(taskKeyOf(turn.date, zone.id)))
+        const [existing, ...tasks] = await Promise.all([tx.get(ref), ...refs.map(task => tx.get(task))])
+        const saved = existing.data()
+        if (saved?.moved && saved.day !== scheduleDay(turn.date)) throw new Error('La fecha del turno ha cambiado. Vuelve a abrirlo.')
+        const mine = tasks.filter(task => task.data()?.assignedTo === uid)
+        if (mine.some(task => task.data().status !== 'pending')) {
+          throw new Error('Ese turno ya está cerrado y no se puede mover.')
+        }
+        if (target !== turn.date) {
+          for (const task of mine) tx.delete(task.ref)
+        }
+        tx.set(ref, {
+          uid, kind: 'move', week, day: scheduleDay(target), moved: newDate !== null,
+          baseDay: scheduleDay(turn.baseKey), updatedAt: serverTimestamp(),
+        })
       })
-      batch.set(scheduleRef(uid), { preferred: mine.preferred || [], moves, updatedAt: serverTimestamp() })
-      await batch.commit()
-      const label = newDate
-        ? format(new Date(`${newDate}T00:00:00`), "EEEE d 'de' MMMM", { locale: es })
-        : format(new Date(`${turn.baseKey}T00:00:00`), "EEEE d 'de' MMMM", { locale: es })
+      const label = format(new Date(`${target}T00:00:00`), "EEEE d 'de' MMMM", { locale: es })
       try {
         await sendSystemMessage(`🧹 ${userProfile.name || 'Alguien'} ${newDate ? 'ha movido' : 'ha dejado en su día habitual'} su turno de limpieza: ${label}.`)
       } catch { /* el aviso al chat es opcional */ }
@@ -800,6 +804,7 @@ export function useCleaning() {
    * Pensado para ejecutarse una vez por sesión al cargar la app (sin cron server-side).
    */
   const runChecks = useCallback(async () => {
+    if (personalScheduleEnabled(cleaningSettings) && !cleaningSettings.scheduleReady) return
     if (!groupId || !groupMembers.length || !userProfile) return
 
     const today = todayStr()

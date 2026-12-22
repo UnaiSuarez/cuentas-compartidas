@@ -280,10 +280,10 @@ export default function CleaningPage() {
 
   const checkedRef = useRef(false)
   useEffect(() => {
-    if (checkedRef.current || !groupMembers.length) return
+    if (checkedRef.current || !groupMembers.length || cleaningSettings.scheduleReady === false) return
     checkedRef.current = true
     runChecks()
-  }, [groupMembers.length, runChecks])
+  }, [groupMembers.length, runChecks, cleaningSettings.scheduleReady])
 
   const selectedDay = useMemo(() => {
     const centerDate = new Date(`${selectedDate}T00:00:00`)

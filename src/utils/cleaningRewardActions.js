@@ -1,6 +1,7 @@
 import { collection, doc, getDocs, runTransaction, serverTimestamp } from 'firebase/firestore'
 import { attachApprovedRecoveries } from './cleaningRecovery.js'
 import { allocateReward, attachCleaningRewards, defaultRewardSettings, streakCandidates, rewardIsValid } from './cleaningRewards.js'
+import { readCleaningSchedule } from './cleaningSchedule.js'
 
 const validReason = reason => {
   if (!reason?.trim() || reason.trim().length > 500) throw new Error('Indica un motivo de entre 1 y 500 caracteres.')
@@ -119,14 +120,19 @@ export function resolveExtraDispute(db, groupId, actor, reviewId, accept, reason
 }
 
 export function syncStreakRewards(db, groupId, members, today, actor, service = false) {
-  return rewardTransaction(db, groupId, actor, ({ tx, ref, admin, settings, group, tasks, rewards, fines }) => {
+  return rewardTransaction(db, groupId, actor, async ({ tx, ref, admin, settings, group, tasks, rewards, fines }) => {
     if (!admin) throw new Error('Solo el administrador o el cron pueden registrar bonificaciones.')
+    let cleaningSettings = group.cleaningSettings
+    if (settings.streak.enabled && cleaningSettings?.mode !== 'manual' && cleaningSettings?.activeDays?.length === 1) {
+      const schedule = await getDocs(collection(db, 'groups', groupId, 'cleaningSchedule'))
+      cleaningSettings = { ...cleaningSettings, schedule: readCleaningSchedule(schedule.docs.map(item => ({ ...item.data(), id: item.id }))) }
+    }
     for (const reward of rewards.filter(item => item.kind === 'streak' && item.status === 'approved' && !rewardIsValid(item, tasks, fines))) {
       const revocation = { by: actor.id, byName: actor.name, at: serverTimestamp(), reason: 'Se retiró la bonificación porque una semana asignada o su confirmación ha cambiado.' }
       tx.update(ref('cleaningRewards', reward.id), { status: 'revoked', revocation })
       rewardActivity(tx, ref, actor, 'reward_streak_invalidated', reward, revocation.reason)
     }
-    for (const candidate of streakCandidates(settings, group.cleaningSettings, members, tasks, today, fines)) {
+    for (const candidate of streakCandidates(settings, cleaningSettings, members, tasks, today, fines)) {
       if (rewards.some(item => item.id === candidate.id)) continue
       const lastDay = new Date(`${candidate.week}T12:00:00Z`); lastDay.setUTCDate(lastDay.getUTCDate() + 6)
       const cutoff = lastDay.toISOString().slice(0, 10)

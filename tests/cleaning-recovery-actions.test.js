@@ -3,6 +3,7 @@ import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { DAY_MS, attachApprovedRecoveries } from '../src/utils/cleaningRecovery.js'
 import { fineNetAmount } from '../src/utils/cleaningFines.js'
+import { scheduleDay } from '../src/utils/cleaningSchedule.js'
 
 const source = `
   export const doc = (base, ...parts) => {
@@ -156,6 +157,35 @@ test('rachas se registran una sola vez, no gastan deuda futura y se invalidan al
   assert.equal(fineNetAmount(attachCleaningRewards([fine],rewards,tasks)[0]),7)
   tasks.find(task=>task.date==='2026-11-03').status='missed'
   assert.equal(fineNetAmount(attachCleaningRewards([fine],rewards,tasks)[0]),12)
+})
+
+test('una limpieza completada el día movido cuenta para la racha aunque se hayan guardado cambios meses después', async t => {
+  const { documents } = fixture(t)
+  const group = documents.get('groups/home')
+  group.createdBy = 'b'
+  group.cleaningSettings = {
+    mode: 'auto', granularity: 'day', activeDays: [5], startDate: '2026-11-02',
+    rotationOrder: ['a'], zones: [{ id: 'oven', label: 'Horno' }],
+  }
+  documents.set('groups/home/cleaningRewardSettings/main', {
+    ...defaultRewardSettings(), streak: { enabled: true, weeks: 1, amountCents: 500, startsOn: '2026-11-02', version: 'moved' },
+  })
+  for (const [monday, baseDate, destination] of [
+    ['2026-11-02', '2026-11-06', '2026-11-04'],
+    ['2027-02-08', '2027-02-12', '2027-02-11'],
+  ]) {
+    const week = scheduleDay(monday)
+    documents.set(`groups/home/cleaningSchedule/a_move_${week}`, {
+      uid: 'a', kind: 'move', week, baseDay: scheduleDay(baseDate), day: scheduleDay(destination), moved: true,
+    })
+  }
+  documents.set('groups/home/cleaningTasks/2026-11-04_oven', {
+    date: '2026-11-04', slotId: 'oven', assignedTo: 'a', status: 'done', doneAt: new Date('2026-11-04T15:00:00Z'),
+  })
+  await syncStreakRewards({}, 'home', [{ id: 'a', name: 'Ana' }], '2027-02-15', { id: 'b', name: 'Bea' })
+  const reward = documents.get('groups/home/cleaningRewards/streak_moved_a_2026-11-02_from_2026-11-04')
+  assert.deepEqual(reward?.basis.map(task => task.taskKey), ['2026-11-04_oven'])
+  assert.equal(reward.appliedCents, 500)
 })
 
 const reviewActor = { id: 'b', name: 'Bea' }

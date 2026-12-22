@@ -76,7 +76,7 @@ La fuente de verdad es [`firestore.rules`](firestore.rules). Publica ese archivo
 
 ### Horario personal de limpieza (día preferido y cambio de turno)
 
-Con reparto automático y **un único día de limpieza por semana**, cada persona puede elegir el día que le va bien (se aplica desde el lunes de la semana siguiente) y mover solo su próximo turno a otro día de esa misma semana. La rotación (quién limpia cada semana) no cambia. Se guarda en `groups/{id}/cleaningSchedule/{uid}`; cada persona solo escribe su propio documento. **Hay que publicar `firestore.rules` en Firebase Console** para que funcione.
+Con reparto automático y **un único día de limpieza por semana**, cada persona puede elegir su día preferido a partir del lunes siguiente y mover un turno a otro día de su misma semana. Se guarda un registro por persona, tipo y semana en `groups/{id}/cleaningSchedule`. El calendario, las multas y las bonificaciones por racha usan ese historial. Cada miembro solo escribe sus propios cambios y Firestore conserva las semanas cerradas. **Hay que publicar `firestore.rules` en Firebase Console** para que funcione.
 
 Para volver a la versión anterior a esta función: `main` antes de fusionar esta rama es la versión anterior (commit `050e37f`); en Vercel también se puede promover el despliegue de producción previo.
 

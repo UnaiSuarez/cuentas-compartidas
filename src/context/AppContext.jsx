@@ -13,6 +13,7 @@ import { defaultCleaningSettings, isActiveDay, personalScheduleEnabled, slotsFor
 import { defaultRecurringTransactions } from '../utils/recurringTransactions'
 import { attachApprovedRecoveries } from '../utils/cleaningRecovery'
 import { attachCleaningRewards, defaultRewardSettings } from '../utils/cleaningRewards'
+import { readCleaningSchedule } from '../utils/cleaningSchedule'
 
 const AppContext = createContext(null)
 
@@ -39,12 +40,12 @@ export function AppProvider({ children }) {
   const [cleaningTasks,    setCleaningTasks]    = useState([])
   const [cleaningActivity, setCleaningActivity] = useState([])
   const [baseCleaningSettings, setCleaningSettings] = useState(defaultCleaningSettings())
-  // Horario personal: cada miembro guarda su propio doc en /cleaningSchedule/{uid}
-  // (día preferido + cambios puntuales). Se une a los ajustes como `schedule`.
-  const [cleaningSchedule, setCleaningSchedule] = useState({})
+  const [scheduleSnapshot, setScheduleSnapshot] = useState(null)
+  const scheduleReady = scheduleSnapshot?.groupId === groupId
+  const cleaningSchedule = scheduleReady ? scheduleSnapshot.schedule : null
   const cleaningSettings = useMemo(
-    () => ({ ...baseCleaningSettings, schedule: cleaningSchedule }),
-    [baseCleaningSettings, cleaningSchedule],
+    () => ({ ...baseCleaningSettings, schedule: cleaningSchedule, scheduleReady }),
+    [baseCleaningSettings, cleaningSchedule, scheduleReady],
   )
   const [storedFines,      setFines]            = useState([])
   const [cleaningRecoveries, setCleaningRecoveries] = useState([])
@@ -56,8 +57,8 @@ export function AppProvider({ children }) {
     if (!groupId) return
     const unsubscribe = [
       onSnapshot(collection(db, 'groups', groupId, 'cleaningSchedule'),
-        snap => setCleaningSchedule(Object.fromEntries(snap.docs.map(item => [item.id, item.data()]))),
-        () => setCleaningSchedule({})),
+        snap => setScheduleSnapshot({ groupId, schedule: readCleaningSchedule(snap.docs.map(item => ({ ...item.data(), id: item.id }))) }),
+        () => setScheduleSnapshot(null)),
       onSnapshot(collection(db, 'groups', groupId, 'cleaningRewards'), snap => setCleaningRewards(snap.docs.map(item => ({ id: item.id, ...item.data() })))),
       onSnapshot(collection(db, 'groups', groupId, 'cleaningRewardReviews'), snap => setCleaningRewardReviews(snap.docs.map(item => ({ id: item.id, ...item.data() })))),
       onSnapshot(doc(db, 'groups', groupId, 'cleaningRewardSettings', 'main'), snap => setCleaningRewardSettings({ ...(snap.data() || defaultRewardSettings()), configured: snap.exists() })),
@@ -173,7 +174,7 @@ export function AppProvider({ children }) {
     setCleaningTasks([])
     setCleaningActivity([])
     setCleaningSettings(defaultCleaningSettings())
-    setCleaningSchedule({})
+    setScheduleSnapshot(null)
     setFines([])
     setCleaningRecoveries([])
     setRecurringTransactions(defaultRecurringTransactions())
@@ -190,7 +191,7 @@ export function AppProvider({ children }) {
     setCleaningTasks([])
     setCleaningActivity([])
     setCleaningSettings(defaultCleaningSettings())
-    setCleaningSchedule({})
+    setScheduleSnapshot(null)
     setFines([])
     setCleaningRecoveries([])
     setRecurringTransactions(defaultRecurringTransactions())
@@ -332,6 +333,7 @@ export function AppProvider({ children }) {
   /** Actualiza la configuración de limpieza del grupo (modo, granularidad, zonas, rotación, penalización) */
   async function updateCleaningSettings(newSettings) {
     if (!groupId) return
+    if (personalScheduleEnabled(baseCleaningSettings) && !scheduleReady) throw new Error('Espera a que se cargue el horario de limpieza.')
     const merged = { ...baseCleaningSettings, ...newSettings }
     const effective = { ...merged, schedule: cleaningSchedule }
     const today = todayStr()
