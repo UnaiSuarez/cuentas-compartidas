@@ -37,7 +37,7 @@ export async function rewardTransaction(db, groupId, actor, action, service = fa
       return current.filter(item => item.exists()).map(item => ({ id: item.id, ...item.data() }))
     })
     const fines = attachCleaningRewards(attachApprovedRecoveries(rawFines, recoveries), rewards, tasks)
-    const result = await action({ tx, ref, admin, settings: settings.data() || defaultRewardSettings(), fines, tasks, rewards, group: groupData })
+    const result = await action({ tx, ref, admin, settings: settings.data() || defaultRewardSettings(), fines, tasks, rewards, recoveries, group: groupData })
     tx.set(lockRef, { revision: (lock.data()?.revision || 0) + 1 })
     return result
   })
@@ -122,6 +122,10 @@ export function resolveExtraDispute(db, groupId, actor, reviewId, accept, reason
 export function syncStreakRewards(db, groupId, members, today, actor, service = false) {
   return rewardTransaction(db, groupId, actor, async ({ tx, ref, admin, settings, group, tasks, rewards, fines }) => {
     if (!admin) throw new Error('Solo el administrador o el cron pueden registrar bonificaciones.')
+    const suppressions = settings.streak.enabled
+      ? await getDocs(collection(db, 'groups', groupId, 'cleaningRewardSuppressions'))
+      : { docs: [] }
+    const suppressedIds = new Set(suppressions.docs.map(item => item.id))
     let cleaningSettings = group.cleaningSettings
     if (settings.streak.enabled && cleaningSettings?.mode !== 'manual' && cleaningSettings?.activeDays?.length === 1) {
       const schedule = await getDocs(collection(db, 'groups', groupId, 'cleaningSchedule'))
@@ -133,7 +137,7 @@ export function syncStreakRewards(db, groupId, members, today, actor, service = 
       rewardActivity(tx, ref, actor, 'reward_streak_invalidated', reward, revocation.reason)
     }
     for (const candidate of streakCandidates(settings, cleaningSettings, members, tasks, today, fines)) {
-      if (rewards.some(item => item.id === candidate.id)) continue
+      if (suppressedIds.has(candidate.id) || rewards.some(item => item.id === candidate.id)) continue
       const lastDay = new Date(`${candidate.week}T12:00:00Z`); lastDay.setUTCDate(lastDay.getUTCDate() + 6)
       const cutoff = lastDay.toISOString().slice(0, 10)
       const allocation = allocateReward(fines.filter(fine => !fine.date || fine.date <= cutoff), candidate.memberId, candidate.amountCents)

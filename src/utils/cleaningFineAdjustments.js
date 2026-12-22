@@ -1,4 +1,4 @@
-import { serverTimestamp } from 'firebase/firestore'
+import { deleteField, serverTimestamp } from 'firebase/firestore'
 import { fineNetAmount } from './cleaningFines.js'
 import { rewardTransaction } from './cleaningRewardActions.js'
 
@@ -29,6 +29,7 @@ export async function adjustCleaningFine(db, groupId, fineId, actor, amount, rea
       const entry = current.id === fineId ? adjustment : { ...adjustment, previousAmountCents: Math.round(fineNetAmount({ ...current, rewardDiscountCents: 0 }) * 100) }
       tx.update(ref('fines', current.id), { adminAdjustment: entry,
         adjustmentHistory: [...(current.adjustmentHistory || []), entry],
+        ...(Number.isSafeInteger(current.reviewedAmountCents) ? { reviewedAmountCents: deleteField() } : {}),
         ...(waived ? { status: 'reversed', reversedAt: serverTimestamp(), reversedBy: actor.id, reversedByName: actor.name } : {}),
       })
     }

@@ -3,6 +3,7 @@ import { formatCurrency as money } from '../../utils/formatters'
 import { rewardDate, rewardInputDate } from '../../utils/cleaningRewardDisplay'
 import { RewardText as Text, rewardButton as btn } from './CleaningRewardFields'
 import CleaningRewardEditor from './CleaningRewardEditor'
+import CleaningRecordAdminForm from './CleaningRecordAdminForm'
 
 const names = { pending: 'Por aprobar', approved: 'Descuento activo', rejected: 'Rechazada', revoked: 'Sin descuento' }
 const actions = {
@@ -14,7 +15,7 @@ const actions = {
   recover: { title: 'Recuperar registro', submit: 'Recuperar registro', status: 'revoked' },
 }
 
-export default function CleaningRewardRow({ reward, reviews, valid, admin, memberId, members, busy, onCorrect, onDispute, onResolve }) {
+export default function CleaningRewardRow({ reward, reviews, valid, admin, memberId, members, busy, onCorrect, onDispute, onResolve, onEditAmount, onPurge }) {
   const [mode, setMode] = useState(null), [reason, setReason] = useState(''), [force, setForce] = useState(false)
   const hidden = reward.adminCorrection?.hidden === true
   const pendingReviews = reviews.filter(review => review.status === 'pending')
@@ -44,8 +45,20 @@ export default function CleaningRewardRow({ reward, reviews, valid, admin, membe
       {admin && hidden && button('Recuperar registro', 'recover')}
       {admin && !hidden && pendingReviews.length > 0 && button('Revisar duda', `review:${pendingReviews[0].id}`, true)}
       {!hidden && reward.kind === 'extra' && reward.status === 'approved' && !reviews.some(review => review.by === memberId) && button('Poner en duda', 'dispute')}
-      {admin && !hidden && <details className="relative"><summary className="cursor-pointer min-h-11 px-3 py-2 text-sm text-slate-300">Más opciones</summary><div className="flex flex-wrap gap-2 py-2">{button('Editar datos', 'edit')}{button('Eliminar', 'delete')}</div></details>}
+      {admin && <details className="relative"><summary className="cursor-pointer min-h-11 px-3 py-2 text-sm text-slate-300">Más opciones</summary>
+        <div className="flex flex-wrap gap-2 py-2">
+          {!hidden && <>{button('Editar datos', 'edit')}{button('Mover a Papelera', 'delete')}</>}
+          {button('Editar importe', 'amount')}{button('Borrar definitivamente', 'purge')}
+        </div>
+      </details>}
     </div>}
+    {(mode === 'amount' || mode === 'purge') && <CleaningRecordAdminForm key={mode} mode={mode}
+      label={`la compensación de ${reward.memberName}`}
+      initialAmount={String(reward.amountCents / 100)} amountLabel="Descuento máximo (€)"
+      explanation={mode === 'purge'
+        ? `Se borrarán la compensación, sus revisiones y su historial de actividad.${amount > 0 ? ` Se cancelará el descuento de ${money(amount / 100)}.` : ''}`
+        : 'El nuevo importe se aplica hasta donde alcance la deuda pendiente. Las entradas anteriores del historial se conservan.'}
+      onSave={mode === 'purge' ? onPurge : onEditAmount} onCancel={() => choose(null)}/>}
     {mode === 'edit' && <CleaningRewardEditor reward={reward} members={members} busy={busy} onCancel={() => choose(null)} onSave={onCorrect}/>}
     {action && <form className="space-y-3 border-l-2 border-blue-400 pl-3" onSubmit={event => { event.preventDefault(); correct() }}>
       <p className="font-semibold text-sm text-white">{action.title}</p>

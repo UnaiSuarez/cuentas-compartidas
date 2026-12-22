@@ -99,8 +99,15 @@ export function attachApprovedRecoveries(fines, recoveries = []) {
       if (!fine?.recoveryPolicy?.enabled || recovery.originalAmounts?.[id] !== Math.round(fine.amount * 100)) return false
       total += recovery.originalAmounts[id]
       const nextDiscount = Math.round(total * recovery.discountPercent / 100)
-      if (recovery.discounts?.[id] !== nextDiscount - previousDiscount) return false
-      previousDiscount = nextDiscount
+      const savedDiscount = recovery.discounts?.[id]
+      if (recovery.retainedDiscounts) {
+        const exact = recovery.originalAmounts[id] * recovery.discountPercent / 100
+        if (!Number.isInteger(savedDiscount) || savedDiscount < 0 || Math.abs(savedDiscount - exact) >= 1) return false
+        previousDiscount += savedDiscount
+      } else {
+        if (savedDiscount !== nextDiscount - previousDiscount) return false
+        previousDiscount = nextDiscount
+      }
       requiredKeys.push(...(fine.recoveryPolicy.minimumChecks || []).map(check => `${id}:${check.id}`))
     }
     const submittedKeys = recovery.minimumChecks.map(check => check.key)

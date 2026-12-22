@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { initializeApp, deleteApp } from 'firebase/app'
-import { getFirestore, connectFirestoreEmulator, doc, setDoc, updateDoc, deleteDoc, getDoc, serverTimestamp, Timestamp, terminate } from 'firebase/firestore'
+import { getFirestore, connectFirestoreEmulator, doc, setDoc, updateDoc, deleteDoc, getDoc, collection, getDocs, query, where, serverTimestamp, Timestamp, terminate } from 'firebase/firestore'
 import { scheduleDay } from '../src/utils/cleaningSchedule.js'
 import { adjustCleaningFine } from '../src/utils/cleaningFineAdjustments.js'
 import { submitCleaningRecovery, reviewCleaningRecovery, approveCleaningRecoveryAsAdmin } from '../src/utils/cleaningRecoveryActions.js'
@@ -10,6 +10,7 @@ import { fineNetAmount } from '../src/utils/cleaningFines.js'
 import { disputeCleaningChecks, reportCleaningChecks, resolveCleaningCheckReview } from '../src/utils/cleaningCheckDisputes.js'
 import { saveRewardSettings, submitExtraTask, reviewExtraTask, disputeExtraTask, resolveExtraDispute, syncStreakRewards, correctCleaningReward } from '../src/utils/cleaningRewardActions.js'
 import { defaultRewardSettings, attachCleaningRewards } from '../src/utils/cleaningRewards.js'
+import { deleteFinePermanently, deleteRewardPermanently, editFineAmount, editRewardAmount } from '../src/utils/cleaningRecordAdmin.js'
 
 // Opt-in: use only the disposable local demo emulator, never production.
 test('reglas reales: ajustes solo admin, historial inmutable, aprobación opcional congelada y sin autovotos', {
@@ -195,6 +196,71 @@ test('reglas reales: ajustes solo admin, historial inmutable, aprobación opcion
     await updateDoc(ref(admin,'cleaningTasks','2026-11-03_oven'),{status:'missed'})
     await syncStreakRewards(serviceDb,groupId,[{id:'b',name:'Bea'}],'2026-11-09',{id:'system',name:'Sistema'},true)
     assert.equal((await getDoc(ref(admin,'cleaningRewards','streak_service-test_b_2026-11-02_from_2026-11-03'))).data().status,'revoked')
+
+    const adminActor = { id: 'a', name: 'Ana' }
+    const activityFor = async key => getDocs(query(collection(admin, 'groups', groupId, 'cleaningActivity'), where('taskKey', '==', key)))
+    const fineRef = ref(admin, 'fines', 'reward-fine')
+    const activeReward = ref(admin, 'cleaningRewards', manualId)
+    await adjustCleaningFine(admin, groupId, 'reward-fine', adminActor, '6', 'Ajuste anterior')
+    const originalFine = (await getDoc(fineRef)).data()
+    await denied(updateDoc(ref(member, 'fines', 'reward-fine'), { reviewedAmountCents: 2 }))
+    await denied(deleteDoc(ref(member, 'fines', 'reward-fine')))
+    await editFineAmount(admin, groupId, adminActor, 'reward-fine', '14')
+    assert.deepEqual((await getDoc(fineRef)).data(), { ...originalFine, reviewedAmountCents: 1400 + (await getDoc(activeReward)).data().appliedCents })
+    await adjustCleaningFine(admin, groupId, 'reward-fine', adminActor, '13', 'Reducción ordinaria posterior')
+    assert.equal((await getDoc(fineRef)).data().adjustmentHistory.length, 2)
+
+    const originalReward = (await getDoc(activeReward)).data()
+    const eventCount = (await activityFor(manualId)).size
+    await denied(updateDoc(ref(member, 'cleaningRewards', manualId), { amountCents: 2 }))
+    await denied(deleteDoc(ref(member, 'cleaningRewards', manualId)))
+    await editRewardAmount(admin, groupId, adminActor, manualId, '4')
+    const changedReward = (await getDoc(activeReward)).data()
+    assert.equal(changedReward.amountCents, 400)
+    assert.equal(changedReward.appliedCents, 400)
+    assert.deepEqual(changedReward.adminHistory, originalReward.adminHistory)
+    assert.deepEqual(changedReward.originalRecord, originalReward.originalRecord)
+    assert.equal((await activityFor(manualId)).size, eventCount)
+
+    const taskRef = ref(admin, 'cleaningTasks', 'reward-task')
+    await setDoc(taskRef, { assignedTo: 'b', status: 'missed', finePending: true, fineId: 'reward-fine' })
+    await deleteFinePermanently(admin, groupId, adminActor, 'reward-fine')
+    assert.equal((await getDoc(fineRef)).exists(), false)
+    assert.equal((await getDoc(taskRef)).data().finePending, false)
+    assert.equal('fineId' in (await getDoc(taskRef)).data(), false)
+    assert.equal((await getDoc(activeReward)).data().appliedCents, 0)
+    await deleteRewardPermanently(admin, groupId, adminActor, extraId)
+    assert.equal((await getDoc(extraRef)).exists(), false)
+    assert.equal((await getDoc(ref(admin, 'cleaningRewardReviews', `${extraId}_c`))).exists(), false)
+    assert.equal((await activityFor(extraId)).size, 0)
+    const streakId = 'streak_service-test_b_2026-11-02_from_2026-11-03'
+    await deleteRewardPermanently(admin, groupId, adminActor, streakId)
+    await setDoc(ref(admin,'cleaningTasks','2026-11-03_oven'),{date:'2026-11-03',slotId:'oven',assignedTo:'b',status:'done',doneAt:serverTimestamp()})
+    await syncStreakRewards(serviceDb,groupId,[{id:'b',name:'Bea'}],'2026-11-09',{id:'system',name:'Sistema'},true)
+    assert.equal((await getDoc(ref(admin, 'cleaningRewards', streakId))).exists(), false)
+    assert.equal((await activityFor(streakId)).size, 0)
+
+    // At 50%, two one-cent fines get a total discount of one cent.
+    // Permanently deleting one fine must not recalculate the other's approved discount.
+    const sharedDate = '2026-10-28', sharedTurn = `${sharedDate}_a`
+    for (const id of ['shared-a', 'shared-b']) {
+      await setDoc(ref(admin, 'fines', id), {
+        ...fine(id, false), amount: 0.01, date: sharedDate, turnKey: sharedTurn, taskKey: `${sharedDate}_${id}`,
+      })
+    }
+    await submitCleaningRecovery(admin, groupId, 'a', sharedTurn, ['shared-a:floor', 'shared-b:floor'], now)
+    const sharedRecovery = ref(admin, 'cleaningRecoveries', sharedTurn)
+    const before = (await getDoc(sharedRecovery)).data()
+    assert.equal(before.discounts['shared-b'], 0)
+    await deleteFinePermanently(admin, groupId, adminActor, 'shared-a')
+    const after = (await getDoc(sharedRecovery)).data()
+    assert.deepEqual(after.fineIds, ['shared-b'])
+    assert.deepEqual(after.originalAmounts, { 'shared-b': 1 })
+    assert.deepEqual(after.discounts, { 'shared-b': 0 })
+    const survivor = { ...(await getDoc(ref(admin, 'fines', 'shared-b'))).data(), id: 'shared-b' }
+    assert.equal(fineNetAmount(attachApprovedRecoveries([survivor], [after])[0]), 0.01)
+    await deleteFinePermanently(admin, groupId, adminActor, 'shared-b')
+    assert.equal((await getDoc(sharedRecovery)).exists(), false)
   } finally {
     await Promise.all(databases.map(terminate))
     await Promise.all(apps.map(deleteApp))

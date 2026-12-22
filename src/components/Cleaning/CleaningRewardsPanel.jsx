@@ -9,6 +9,7 @@ import { RewardText as Text, rewardButton as btn, rewardField } from './Cleaning
 import { rewardList } from '../../utils/cleaningRewardDisplay'
 import CleaningRewardEditor from './CleaningRewardEditor'
 import CleaningRewardRow from './CleaningRewardRow'
+import { deleteRewardPermanently, editRewardAmount } from '../../utils/cleaningRecordAdmin'
 import { todayStr } from '../../utils/calculateCleaningRotation'
 
 const views = { pending: 'Pendientes', active: 'Descuentos activos', history: 'Historial', trash: 'Papelera' }
@@ -75,7 +76,9 @@ export default function CleaningRewardsPanel() {
       {visible.map(reward => <CleaningRewardRow key={reward.id} reward={reward} reviews={reviews.filter(review => review.rewardId === reward.id)} valid={rewardIsValid(reward,cleaningTasks,fines)} admin={isAdmin} memberId={userProfile.id} members={groupMembers} busy={busy}
         onCorrect={(patch,why) => act(() => correctCleaningReward(db,groupId,userProfile,reward.id,patch,why))}
         onDispute={why => act(() => disputeExtraTask(db,groupId,userProfile,reward.id,why))}
-        onResolve={(id,accept,why) => act(() => resolveExtraDispute(db,groupId,userProfile,id,accept,why))}/>)}
+        onResolve={(id,accept,why) => act(() => resolveExtraDispute(db,groupId,userProfile,id,accept,why))}
+        onEditAmount={value => editRewardAmount(db,groupId,userProfile,reward.id,value)}
+        onPurge={() => deleteRewardPermanently(db,groupId,userProfile,reward.id)}/>)}
     </div>
   </details></section>
 }

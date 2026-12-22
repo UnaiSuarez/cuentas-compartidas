@@ -144,6 +144,23 @@ service cloud.firestore {
             && next.originalRecord == resource.data.get('originalRecord', resource.data);
         }
         allow read: if rewardMember() || isServiceAccount();
+        allow delete: if rewardAdmin()
+          && (resource.data.kind != 'streak'
+            || existsAfter(/databases/$(database)/documents/groups/$(groupId)/cleaningRewardSuppressions/$(rewardId)));
+        allow update: if rewardAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['amountCents', 'allocations', 'appliedCents'])
+          && request.resource.data.amountCents is int && request.resource.data.amountCents >= 0
+          && request.resource.data.appliedCents is int && request.resource.data.appliedCents >= 0
+          && request.resource.data.appliedCents <= request.resource.data.amountCents
+          && request.resource.data.allocations is map
+          && (resource.data.status == 'approved'
+            || (request.resource.data.appliedCents == 0 && request.resource.data.allocations == {}));
+        allow update: if rewardAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['allocations', 'appliedCents'])
+          && request.resource.data.allocations.diff(resource.data.allocations).addedKeys().size() == 0
+          && request.resource.data.allocations.diff(resource.data.allocations).changedKeys().size() == 0
+          && request.resource.data.appliedCents is int && request.resource.data.appliedCents >= 0
+          && request.resource.data.appliedCents <= resource.data.appliedCents;
         allow update: if validCorrection();
         allow update: if isServiceAccount() && resource.data.kind == 'streak' && resource.data.status == 'approved'
           && request.resource.data.status == 'revoked'
@@ -173,6 +190,7 @@ service cloud.firestore {
           && request.resource.data.label == request.resource.data.taskSnapshot.label
           && request.resource.data.description == request.resource.data.taskSnapshot.description;
         allow create: if (rewardAdmin() || isServiceAccount()) && request.resource.data.kind == 'streak'
+          && !exists(/databases/$(database)/documents/groups/$(groupId)/cleaningRewardSuppressions/$(rewardId))
           && request.resource.data.status == 'approved' && request.resource.data.basis is list
           && request.resource.data.amountCents is int && request.resource.data.amountCents > 0
           && request.resource.data.appliedCents is int && request.resource.data.appliedCents >= 0
@@ -188,7 +206,15 @@ service cloud.firestore {
             && request.resource.data.revocation.by == request.auth.uid && request.resource.data.revocation.at == request.time
             && request.resource.data.revocation.reason is string && request.resource.data.revocation.reason.size() > 0));
       }
+      match /cleaningRewardSuppressions/{rewardId} {
+        allow read: if rewardMember() || isServiceAccount();
+        allow create: if rewardAdmin() && request.resource.data.keys().size() == 0
+          && get(/databases/$(database)/documents/groups/$(groupId)/cleaningRewards/$(rewardId)).data.kind == 'streak'
+          && !existsAfter(/databases/$(database)/documents/groups/$(groupId)/cleaningRewards/$(rewardId));
+      }
       match /cleaningRewardReviews/{id} {
+        allow delete: if rewardAdmin()
+          && !existsAfter(/databases/$(database)/documents/groups/$(groupId)/cleaningRewards/$(resource.data.rewardId));
         allow read: if rewardMember();
         allow create: if rewardMember()
           && request.resource.data.keys().hasOnly(['rewardId', 'by', 'byName', 'reason', 'status', 'at'])
@@ -405,14 +431,18 @@ service cloud.firestore {
           && request.resource.data.actorId == 'system' && request.resource.data.actorName == 'Sistema'
           && request.resource.data.createdAt == request.time
           && request.resource.data.keys().hasOnly(['type','taskKey','date','zoneLabel','assignedTo','actorId','actorName','reason','subjectName','createdAt']);
-        allow read, write: if request.auth != null
-          && request.auth.uid in
-             get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+        function financialEvent(data) {
+          return data.get('type', '').matches('^(reward|recovery)_.*');
+        }
+        allow read, create: if rewardMember();
+        allow update: if rewardMember()
+          && (rewardAdmin() || (!financialEvent(resource.data) && !financialEvent(request.resource.data)));
+        allow delete: if rewardMember() && (rewardAdmin() || !financialEvent(resource.data));
       }
 
       match /fines/{fineId} {
         function adjustmentUnchanged() {
-          return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['adminAdjustment', 'adjustmentHistory']);
+          return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['adminAdjustment', 'adjustmentHistory', 'reviewedAmountCents']);
         }
         function validAdminAdjustment() {
           let next = request.resource.data;
@@ -425,13 +455,15 @@ service cloud.firestore {
             && entry.reason is string && entry.reason.size() > 0 && entry.reason.size() <= 500
             && entry.at is timestamp && entry.amountCents is int && entry.amountCents >= 0
             && entry.previousAmountCents is int && entry.previousAmountCents >= entry.amountCents
-            && entry.amountCents < resource.data.amount * 100
-            && entry.amountCents <= resource.data.get('adminAdjustment', {'amountCents': resource.data.amount * 100}).amountCents
+            && entry.amountCents < resource.data.get('reviewedAmountCents', resource.data.amount * 100)
+            && entry.amountCents <= resource.data.get('reviewedAmountCents',
+              resource.data.get('adminAdjustment', {'amountCents': resource.data.amount * 100}).amountCents)
             && entry.kind == (entry.amountCents == 0 ? 'waived' : 'reduced')
             && resource.data.status != 'reversed'
             && next.status == (entry.amountCents == 0 ? 'reversed' : resource.data.status)
             && next.adjustmentHistory == history.concat([entry])
-            && next.diff(resource.data).affectedKeys().hasOnly(['adminAdjustment', 'adjustmentHistory', 'status', 'reversedAt', 'reversedBy', 'reversedByName']);
+            && !('reviewedAmountCents' in next)
+            && next.diff(resource.data).affectedKeys().hasOnly(['adminAdjustment', 'adjustmentHistory', 'reviewedAmountCents', 'status', 'reversedAt', 'reversedBy', 'reversedByName']);
         }
         // Lectura: el cron necesita comprobar si ya existe una multa activa
         // para una tarea antes de crear una duplicada.
@@ -484,7 +516,11 @@ service cloud.firestore {
         allow create: if request.auth != null
           && request.auth.uid in
              get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds
-          && !request.resource.data.keys().hasAny(['adminAdjustment', 'adjustmentHistory']);
+          && !request.resource.data.keys().hasAny(['adminAdjustment', 'adjustmentHistory', 'reviewedAmountCents']);
+        allow delete: if rewardAdmin();
+        allow update: if rewardAdmin() && resource.data.status != 'reversed'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reviewedAmountCents'])
+          && request.resource.data.reviewedAmountCents is int && request.resource.data.reviewedAmountCents >= 0;
         allow update: if request.auth != null
           && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds
           && request.resource.data.amount == resource.data.amount
@@ -538,7 +574,23 @@ service cloud.firestore {
             && resolution.reason is string && resolution.reason.size() > 0 && resolution.reason.size() <= 500
             && resolution.at == request.time;
         }
+        function removedFine(id) {
+          return !existsAfter(/databases/$(database)/documents/groups/$(groupId)/fines/$(id));
+        }
         allow read: if member() || isServiceAccount();
+        allow delete: if rewardAdmin() && removedFine(resource.data.fineIds[0]);
+        allow update: if rewardAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fineIds', 'originalAmounts', 'discounts', 'minimumChecks', 'originalTotal', 'discountTotal', 'retainedDiscounts'])
+          && request.resource.data.retainedDiscounts == true
+          && request.resource.data.fineIds.size() > 0
+          && request.resource.data.fineIds.size() < resource.data.fineIds.size()
+          && resource.data.fineIds.hasAll(request.resource.data.fineIds)
+          && removedFine(resource.data.fineIds.removeAll(request.resource.data.fineIds)[0])
+          && request.resource.data.originalAmounts.diff(resource.data.originalAmounts).changedKeys().size() == 0
+          && request.resource.data.discounts.diff(resource.data.discounts).changedKeys().size() == 0
+          && request.resource.data.originalAmounts.keys().toSet() == request.resource.data.fineIds.toSet()
+          && request.resource.data.discounts.keys().toSet() == request.resource.data.fineIds.toSet()
+          && resource.data.minimumChecks.hasAll(request.resource.data.minimumChecks);
         allow create: if member()
           && request.resource.data.memberId == request.auth.uid
           && recoveryId == request.resource.data.turnKey
